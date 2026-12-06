@@ -17,17 +17,15 @@ import { classicHtml } from './offline/classic-html';
  */
 export default defineConfig({
   base: './',
-  plugins: [
-    react(),
-    tailwindcss(),
-    classicHtml(),
-  ],
+  plugins: [react(), tailwindcss(), classicHtml()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
       // 源码里 `import { registerSW } from 'virtual:pwa-register'` 保持不变，
       // 由构建期 alias 指向不会做任何事的桩实现。
-      'virtual:pwa-register': fileURLToPath(new URL('./offline/pwa-register-stub.ts', import.meta.url)),
+      'virtual:pwa-register': fileURLToPath(
+        new URL('./offline/pwa-register-stub.ts', import.meta.url),
+      ),
     },
   },
   build: {

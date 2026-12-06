@@ -57,16 +57,32 @@ const localRefs = refs.filter((r) => !/^(?:https?:|data:|blob:|#|mailto:)/i.test
 const missing = localRefs
   .map((r) => r.replace(/^\.\//, ''))
   .filter((r) => !existsSync(join(target, r)));
-check(missing.length === 0, 'HTML 引用的本地文件全部存在', missing.length ? missing.join(', ') : '');
-check(localRefs.every((r) => r.startsWith('./')), 'HTML 本地引用均为 ./ 相对路径', localRefs.join(' | '));
+check(
+  missing.length === 0,
+  'HTML 引用的本地文件全部存在',
+  missing.length ? missing.join(', ') : '',
+);
+check(
+  localRefs.every((r) => r.startsWith('./')),
+  'HTML 本地引用均为 ./ 相对路径',
+  localRefs.join(' | '),
+);
 
 // 5) assets 结构
 const assetsDir = join(target, 'assets');
 const assets = existsSync(assetsDir) ? readdirSync(assetsDir) : [];
 const jsFiles = assets.filter((f) => f.endsWith('.js'));
 const cssFiles = assets.filter((f) => f.endsWith('.css'));
-check(jsFiles.length === 1, 'assets 中恰好 1 个 JS 单包', `实际 ${jsFiles.length} 个：${jsFiles.join(', ')}`);
-check(cssFiles.length === 1, 'assets 中恰好 1 个 CSS', `实际 ${cssFiles.length} 个：${cssFiles.join(', ')}`);
+check(
+  jsFiles.length === 1,
+  'assets 中恰好 1 个 JS 单包',
+  `实际 ${jsFiles.length} 个：${jsFiles.join(', ')}`,
+);
+check(
+  cssFiles.length === 1,
+  'assets 中恰好 1 个 CSS',
+  `实际 ${cssFiles.length} 个：${cssFiles.join(', ')}`,
+);
 
 // 6) 无 Service Worker / PWA 产物
 const allFiles = walk(target).map((p) => p.slice(target.length + 1).replace(/\\/g, '/'));
@@ -112,7 +128,9 @@ function walk(dir) {
 }
 
 function report() {
-  const totalBytes = existsSync(target) ? walk(target).reduce((sum, p) => sum + statSync(p).size, 0) : 0;
+  const totalBytes = existsSync(target)
+    ? walk(target).reduce((sum, p) => sum + statSync(p).size, 0)
+    : 0;
   let failed = 0;
   for (const c of checks) {
     if (c.ok) {
@@ -123,7 +141,9 @@ function report() {
     }
   }
   console.log(`\n目标目录：${target}`);
-  console.log(`文件数：${existsSync(target) ? walk(target).length : 0}，总体积：${(totalBytes / 1024).toFixed(1)} KB`);
+  console.log(
+    `文件数：${existsSync(target) ? walk(target).length : 0}，总体积：${(totalBytes / 1024).toFixed(1)} KB`,
+  );
   if (failed === 0) {
     console.log('\n离线产物校验通过（exit 0）');
     process.exit(0);

@@ -19,9 +19,7 @@ export function classicHtml(): Plugin {
       // 1) <script type="module" crossorigin src="..."> -> <script defer src="...">
       out = out.replace(/<script\b([^>]*)>/g, (tag: string, attrs: string) => {
         if (!/\btype="module"/.test(attrs)) return tag;
-        let next = attrs
-          .replace(/\s*type="module"/, '')
-          .replace(/\s*crossorigin(?:="[^"]*")?/, '');
+        let next = attrs.replace(/\s*type="module"/, '').replace(/\s*crossorigin(?:="[^"]*")?/, '');
         if (/\bsrc=/.test(next) && !/\bdefer\b/.test(next) && !/\basync\b/.test(next)) {
           next += ' defer';
         }

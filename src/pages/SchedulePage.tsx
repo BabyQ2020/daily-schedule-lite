@@ -1,22 +1,21 @@
 import { useRef, useState } from 'react';
 
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Button, Drawer } from 'antd';
 
-import { LongTasksPanel } from '@/features/long-tasks/LongTasksPanel';
 import { ScheduleBoard } from '@/features/schedule/ScheduleBoard';
 import type { ISODate } from '@/lib/period';
 import { DEFAULT_WEEK_START, toISODate } from '@/lib/period';
 import { loadSettings } from '@/services/settings';
 
 /**
- * 日程页（新首页）：左侧普通日程约 7 成宽度，右侧长期任务约 3 成。
- * 两栏各自滚动；窄屏时右栏收进抽屉，避免把日程挤成一条缝。
+ * 每日日程页：只负责普通任务的按天安排。
+ *
+ * 长期任务已独立到 `#/long-term`，本页不再渲染长期任务面板；
+ * 周导航、连续日程、月历、行内编辑等交互全部沿用原有组件。
  */
 export function SchedulePage() {
   const settings = useLiveQuery(() => loadSettings(), [], undefined);
   const [selectedDate, setSelectedDate] = useState<ISODate>(() => toISODate(new Date()));
-  const [longDrawerOpen, setLongDrawerOpen] = useState(false);
   const leftRef = useRef<HTMLElement>(null);
 
   const today = toISODate(new Date());
@@ -26,16 +25,15 @@ export function SchedulePage() {
     <div className="schedule-page">
       <header className="schedule-head">
         <div>
-          <h1 className="schedule-head__title">日程</h1>
-          <p className="schedule-head__sub">左边按天安排要做的事，右边维护会重复出现的长期任务。</p>
+          <h1 className="schedule-head__title">每日日程</h1>
+          <p className="schedule-head__sub">
+            按天安排要做的事；每天 / 每周 / 每月重复的任务，请在左侧「长期任务」中维护。
+          </p>
         </div>
-        <Button className="schedule-head__mobile" onClick={() => setLongDrawerOpen(true)}>
-          长期任务
-        </Button>
       </header>
 
       <div className="schedule-layout">
-        <section className="schedule-left" aria-label="普通日程" ref={leftRef}>
+        <section className="schedule-left" aria-label="每日日程" ref={leftRef}>
           <ScheduleBoard
             selectedDate={selectedDate}
             today={today}
@@ -44,23 +42,7 @@ export function SchedulePage() {
             scrollContainerRef={leftRef}
           />
         </section>
-        <aside className="schedule-right" aria-label="长期任务">
-          <LongTasksPanel today={today} />
-        </aside>
       </div>
-
-      {longDrawerOpen ? (
-        <Drawer
-          title="长期任务"
-          placement="right"
-          width="min(92vw, 420px)"
-          open
-          onClose={() => setLongDrawerOpen(false)}
-          styles={{ body: { padding: 12 } }}
-        >
-          <LongTasksPanel today={today} />
-        </Drawer>
-      ) : null}
     </div>
   );
 }

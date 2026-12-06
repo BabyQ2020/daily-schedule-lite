@@ -677,7 +677,7 @@ export function inspectBackupText(text: string): BackupInspection {
 
   const candidate = raw as Record<string, unknown>;
   if (candidate.format !== BACKUP_FORMAT) {
-    throw new BackupValidationError('这不是日程轻量版的备份文件（format 标识不匹配）。');
+    throw new BackupValidationError('这不是 Work and Task 的备份文件（format 标识不匹配）。');
   }
   if (candidate.formatVersion !== BACKUP_FORMAT_VERSION) {
     const version = String(candidate.formatVersion);

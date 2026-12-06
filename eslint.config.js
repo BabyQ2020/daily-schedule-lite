@@ -11,6 +11,7 @@ export default tseslint.config(
       'node_modules/',
       'release/',
       'dist-offline/',
+      'Work_Lite_Offline/',
       '.verify/',
       '.npm-cache/',
       '.tmp/',

@@ -1,16 +1,37 @@
 /**
- * 把 dist-offline 打包为同级交付目录 `../Work_Lite_Offline/`，并附带使用说明。
+ * 把 dist-offline 打包含使用说明后复制为仓库内的正式交付目录 `Work_Lite_Offline/`。
  *
  * 只做复制，不修改业务代码；重复执行会先清空目标目录。
+ * 也可用 `--out=<目录>` 输出到其它位置（相对仓库根目录）。
  */
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, copyFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  copyFileSync,
+} from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const srcDir = join(root, 'dist-offline');
-const destDir = resolve(root, '..', 'Work_Lite_Offline');
+const args = Object.fromEntries(
+  process.argv.slice(2).map((item) => {
+    const [k, ...rest] = item.replace(/^--/, '').split('=');
+    return [k, rest.join('=') || '1'];
+  }),
+);
+// 默认输出到仓库内的正式交付目录；--out 可覆盖
+const destDir = args.out ? resolve(root, args.out) : join(root, 'Work_Lite_Offline');
 const guide = join(root, '使用说明.md');
+
+if (destDir === srcDir) {
+  console.error('✗ 输出目录不能是 dist-offline 本身');
+  process.exit(1);
+}
 
 if (!existsSync(join(srcDir, 'index.html'))) {
   console.error(`✗ 找不到产物：${join(srcDir, 'index.html')}，请先运行 npm run build:offline`);

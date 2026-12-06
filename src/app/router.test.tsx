@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 
@@ -13,7 +13,8 @@ function renderAt(path: string) {
 }
 
 const ROUTES: readonly { path: string; title: string }[] = [
-  { path: '/', title: '日程' },
+  { path: '/daily', title: '每日日程' },
+  { path: '/long-term', title: '长期任务' },
   { path: '/today', title: '每日工作台' },
   { path: '/projects', title: '项目管理' },
   { path: '/logs', title: '工作日志' },
@@ -31,13 +32,35 @@ describe('路由与页面骨架', () => {
     },
   );
 
-  it('旧的 #/tasks 入口重定向到日程首页', async () => {
+  it('根路径 #/ 重定向到每日日程', async () => {
+    renderAt('/');
+    expect(await screen.findByRole('heading', { level: 1, name: '每日日程' })).toBeInTheDocument();
+  });
+
+  it('旧的 #/tasks 入口重定向到每日日程', async () => {
     renderAt('/tasks');
-    expect(await screen.findByRole('heading', { level: 1, name: '日程' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: '每日日程' })).toBeInTheDocument();
+  });
+
+  it('左侧导航提供「每日日程」「长期任务」两个入口，并可切换', async () => {
+    renderAt('/daily');
+    const nav = await screen.findByRole('navigation', { name: '页面切换' });
+    const dailyLink = within(nav).getByRole('link', { name: /每日日程/ });
+    const longTermLink = within(nav).getByRole('link', { name: /长期任务/ });
+    expect(dailyLink).toHaveAttribute('aria-current', 'page');
+    expect(longTermLink).not.toHaveAttribute('aria-current');
+
+    fireEvent.click(longTermLink);
+    expect(await screen.findByRole('heading', { level: 1, name: '长期任务' })).toBeInTheDocument();
+    expect(within(nav).getByRole('link', { name: /长期任务/ })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(within(nav).getByRole('link', { name: /每日日程/ })).not.toHaveAttribute('aria-current');
   });
 
   it('顶栏提供数据、回收站与新建任务入口', async () => {
-    renderAt('/');
+    renderAt('/daily');
     expect(await screen.findByRole('button', { name: /数\s*据/ })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: /回收站/ })).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: '快速新建任务' })).toBeInTheDocument();
@@ -52,7 +75,7 @@ describe('路由与页面骨架', () => {
   });
 
   it('页脚声明数据仅存本地，无外传', async () => {
-    renderAt('/');
+    renderAt('/daily');
     expect(await screen.findByText(/数据保存在本机 IndexedDB/)).toBeInTheDocument();
   });
 

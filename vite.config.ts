@@ -5,8 +5,8 @@ import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
 
-const APP_NAME = '日程轻量版';
-const APP_DESCRIPTION = 'Daily Schedule Lite：左侧日程 + 右侧长期任务，本地优先、离线可用';
+const APP_NAME = 'Work and Task';
+const APP_DESCRIPTION = 'Work and Task：每日日程与长期任务，本地优先、离线可用';
 
 export default defineConfig({
   plugins: [

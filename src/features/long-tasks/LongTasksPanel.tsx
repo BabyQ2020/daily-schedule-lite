@@ -682,14 +682,20 @@ function LongTaskCard({
 
 export interface LongTasksPanelProps {
   today: ISODate;
+  /**
+   * panel：作为双栏页面的一栏使用（保留标题与说明）。
+   * page：作为独立页面主体使用（标题由页面提供，这里只留操作区，避免重复标题）。
+   */
+  variant?: 'panel' | 'page';
 }
 
 /**
- * 右栏：长期任务规则卡。
+ * 长期任务规则卡列表。
  *
- * 长期任务本身不出现在左栏日程里，这里只展示规则与未来 5 次预览。
+ * 在「长期任务」页（variant='page'）里整页展示；组件内部的状态、服务调用、
+ * 规则与单次例外的写入方式与原来完全一致，页面分离不改变任何业务逻辑。
  */
-export function LongTasksPanel({ today }: LongTasksPanelProps) {
+export function LongTasksPanel({ today, variant = 'panel' }: LongTasksPanelProps) {
   const { message, modal } = App.useApp();
   const page = useLiveQuery(
     () =>
@@ -796,15 +802,23 @@ export function LongTasksPanel({ today }: LongTasksPanelProps) {
 
   return (
     <div className="long-panel">
-      <header className="long-panel__head">
-        <div>
-          <h2 className="long-panel__title">长期任务</h2>
-          <p className="list-hint">只显示规则；具体某天的事按规则自动展开。</p>
+      {variant === 'page' ? (
+        <div className="long-panel__toolbar">
+          <Button type="primary" onClick={() => setCreateOpen(true)} aria-label="新建长期任务">
+            新建
+          </Button>
         </div>
-        <Button type="primary" onClick={() => setCreateOpen(true)} aria-label="新建长期任务">
-          新建
-        </Button>
-      </header>
+      ) : (
+        <header className="long-panel__head">
+          <div>
+            <h2 className="long-panel__title">长期任务</h2>
+            <p className="list-hint">只显示规则；具体某天的事按规则自动展开。</p>
+          </div>
+          <Button type="primary" onClick={() => setCreateOpen(true)} aria-label="新建长期任务">
+            新建
+          </Button>
+        </header>
+      )}
 
       {page === undefined ? (
         <LoadingState tip="正在读取长期任务…" />

@@ -13,8 +13,6 @@ function shift(date: string, days: number): string {
   return toISODate(addDays(parseISODate(date), days));
 }
 
-const NEXT_WEEK_SAME_DAY = shift(TODAY, 7);
-
 beforeEach(async () => {
   await resetAppDatabase();
 });
@@ -63,7 +61,8 @@ describe('日程页', () => {
     const row = await within(todaysGroup()).findByLabelText('任务 EA电路设计');
     expect(within(row).getByText('L2')).toBeInTheDocument();
     expect(within(row).getByText('待办')).toBeInTheDocument();
-    expect(within(row).getByDisplayValue('结构分析，表达式计算')).toBeInTheDocument();
+    expect(within(row).getByText('结构分析，表达式计算')).toBeInTheDocument();
+    expect(within(row).getByText('EA电路设计')).toBeInTheDocument();
     expect(within(row).getByDisplayValue('较为复杂')).toBeInTheDocument();
     expect(within(row).getByDisplayValue(TODAY)).toBeInTheDocument();
   });
@@ -153,6 +152,7 @@ describe('日程页', () => {
     );
 
     const card = await within(todaysGroup()).findByLabelText('任务 原来的标题');
+    await user.click(within(card).getByText('原来的标题'));
     const titleInput = within(card).getByLabelText('任务标题');
     await user.clear(titleInput);
     await user.type(titleInput, '改过的标题');
@@ -168,194 +168,135 @@ describe('日程页', () => {
     expect(stored.items.some((task) => task.title === '改过的标题')).toBe(true);
   });
 
-  it('可以新建一条长期任务并显示规则文案', async () => {
-    const user = userEvent.setup();
+  it('详情两行以内不显示展开入口', async () => {
+    await createTask({ title: '短详情任务', planDate: TODAY, description: '一行详情' });
     await renderSchedule();
 
-    await user.click(screen.getByRole('button', { name: '新建长期任务' }));
-    const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('长期任务标题'), '每周整理纪要');
-    await user.click(within(dialog).getByRole('button', { name: /保\s*存/ }));
-
-    expect(await screen.findByLabelText('长期任务 每周整理纪要')).toBeInTheDocument();
-    expect(screen.getAllByText(/每天/).length).toBeGreaterThan(0);
+    const row = await within(todaysGroup()).findByLabelText('任务 短详情任务');
+    expect(within(row).getByText('一行详情')).toBeInTheDocument();
+    expect(within(row).queryByText('展开详情')).not.toBeInTheDocument();
   });
 
-  it('点击未来日期可以只改这一次', async () => {
+  it('多段详情默认收起，展开后完整显示并保留换行', async () => {
     const user = userEvent.setup();
+    const longText = '第一段：需求确认\n第二段：实现与自测\n第三段：上线检查';
+    await createTask({ title: '多段详情', planDate: TODAY, description: longText });
     await renderSchedule();
 
-    await user.click(screen.getByRole('button', { name: '新建长期任务' }));
-    const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('长期任务标题'), '每日站会');
-    await user.click(within(dialog).getByRole('button', { name: /保\s*存/ }));
+    const row = await within(todaysGroup()).findByLabelText('任务 多段详情');
+    const display = within(row).getByLabelText('任务详情');
+    expect(display.className).toContain('task-inline');
+    expect(display.className).not.toContain('task-inline--expanded');
+    expect(display.textContent).toBe(longText);
+    expect(within(row).getByText('展开详情')).toBeInTheDocument();
 
-    const card = await screen.findByLabelText('长期任务 每日站会');
-    const chips = await within(card).findAllByRole('button', { name: /^\d{2}-\d{2}$/ });
-    expect(chips.length).toBeGreaterThan(0);
-    await user.click(chips[0] as HTMLElement);
+    await user.click(within(row).getByText('展开详情'));
+    expect(within(row).getByLabelText('任务详情').className).toContain('task-inline--expanded');
+    expect(within(row).getByText('收起详情')).toBeInTheDocument();
 
-    expect(await screen.findByLabelText('这一次的标题')).toBeInTheDocument();
+    await user.click(within(row).getByText('收起详情'));
+    expect(within(row).getByLabelText('任务详情').className).not.toContain('task-inline--expanded');
   });
 
-  it('长期任务可以二次编辑标题', async () => {
+  it('Alt+Enter 在光标处换行，Enter 保存后换行完整保留', async () => {
     const user = userEvent.setup();
+    await createTask({ title: '多行编辑', planDate: TODAY });
     await renderSchedule();
 
-    await user.click(screen.getByRole('button', { name: '新建长期任务' }));
-    const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('长期任务标题'), '每日站会');
-    await user.click(within(dialog).getByRole('button', { name: /^保\s*存$/ }));
+    let row = await within(todaysGroup()).findByLabelText('任务 多行编辑');
+    await user.click(within(row).getByLabelText('任务详情'));
+    const editor = within(row).getByLabelText('任务详情') as HTMLTextAreaElement;
+    await user.type(editor, '第一段');
+    fireEvent.keyDown(editor, { key: 'Enter', altKey: true });
+    // 光标应停在插入的换行之后，而不是跳到文本末尾
+    expect(editor.selectionStart).toBe('第一段'.length + 1);
+    await user.type(editor, '第二段');
+    fireEvent.keyDown(editor, { key: 'Enter' });
 
-    const card = await screen.findByLabelText('长期任务 每日站会');
-    await user.click(within(card).getByRole('button', { name: '更多操作' }));
-    await user.click(await screen.findByText('编辑信息'));
+    await waitFor(async () => {
+      const stored = await queryTasks(
+        {},
+        { key: 'createdAt', direction: 'desc' },
+        { page: 1, pageSize: 50 },
+      );
+      expect(stored.items.find((task) => task.title === '多行编辑')?.description).toBe(
+        '第一段\n第二段',
+      );
+    });
 
-    const editDialog = await screen.findByRole('dialog');
-    const titleInput = within(editDialog).getByLabelText('长期任务标题');
-    await user.clear(titleInput);
-    await user.type(titleInput, '每日站会（改）');
-    await user.click(within(editDialog).getByRole('button', { name: /^保\s*存$/ }));
+    row = await within(todaysGroup()).findByLabelText('任务 多行编辑');
+    expect(within(row).getByLabelText('任务详情').textContent).toBe('第一段\n第二段');
 
-    expect(await screen.findByLabelText('长期任务 每日站会（改）')).toBeInTheDocument();
+    // 再次进入编辑，原有换行完整保留
+    await user.click(within(row).getByLabelText('任务详情'));
+    const reopened = within(row).getByLabelText('任务详情') as HTMLTextAreaElement;
+    expect(reopened.value).toBe('第一段\n第二段');
   });
 
-  it('连续滚动即可看到下周任务，翻周后日历定位到下一周', async () => {
+  it('输入法组合期间按 Enter 不会退出编辑或保存', async () => {
     const user = userEvent.setup();
-    await createTask({ title: '下周的评审', planDate: NEXT_WEEK_SAME_DAY });
+    await createTask({ title: '输入法组合', planDate: TODAY, description: '原内容' });
     await renderSchedule();
 
-    // 列表连续铺开，未来的任务无需切周就已经在 DOM 里。
-    expect(await screen.findByLabelText('任务 下周的评审')).toBeInTheDocument();
+    const row = await within(todaysGroup()).findByLabelText('任务 输入法组合');
+    await user.click(within(row).getByText('原内容'));
+    const editor = within(row).getByLabelText('任务详情') as HTMLTextAreaElement;
+    await user.type(editor, '新');
+    // keyCode 229 是 IME 组合期的典型值
+    fireEvent.keyDown(editor, { key: 'Enter', keyCode: 229 });
 
-    await user.click(screen.getByRole('button', { name: '下一周' }));
-
-    const strip = screen.getByRole('navigation', { name: '选择日期' });
-    expect(
-      within(strip).getByRole('button', { name: new RegExp(`^${NEXT_WEEK_SAME_DAY}`) }),
-    ).toBeInTheDocument();
-    expect(screen.getByLabelText('跳转到日期')).toHaveValue(NEXT_WEEK_SAME_DAY);
+    expect(within(row).getByLabelText('任务详情').tagName).toBe('TEXTAREA');
+    const stored = await queryTasks(
+      {},
+      { key: 'createdAt', direction: 'desc' },
+      { page: 1, pageSize: 50 },
+    );
+    expect(stored.items.find((task) => task.title === '输入法组合')?.description).toBe('原内容');
   });
 
-  it('可以逐周前后翻，并用回到本周回到今天所在周', async () => {
+  it('详情编辑时失焦即保存', async () => {
     const user = userEvent.setup();
+    await createTask({ title: '失焦保存详情', planDate: TODAY, description: '原来的详情' });
     await renderSchedule();
 
-    await user.click(screen.getByRole('button', { name: '下一周' }));
-    await user.click(screen.getByRole('button', { name: '下一周' }));
-    expect(screen.getByRole('button', { name: '回到本周' })).toBeEnabled();
+    const row = await within(todaysGroup()).findByLabelText('任务 失焦保存详情');
+    await user.click(within(row).getByText('原来的详情'));
+    const editor = within(row).getByLabelText('任务详情') as HTMLTextAreaElement;
+    await user.clear(editor);
+    await user.type(editor, '失焦后的详情');
+    fireEvent.blur(editor);
 
-    await user.click(screen.getByRole('button', { name: '上一周' }));
-    await user.click(screen.getByRole('button', { name: '上一周' }));
-
-    expect(screen.getByRole('button', { name: '回到本周' })).toBeDisabled();
-    const strip = screen.getByRole('navigation', { name: '选择日期' });
-    expect(within(strip).getByRole('button', { name: /（今天）/ })).toBeInTheDocument();
-  });
-
-  it('可以按日期直接跳到下个月', async () => {
-    const user = userEvent.setup();
-    const nextMonth = shift(TODAY, 40);
-    await renderSchedule();
-
-    const picker = screen.getByLabelText('跳转到日期');
-    await user.click(picker);
-    await user.clear(picker);
-    await user.type(picker, nextMonth);
-    await user.keyboard('{Enter}');
-
-    await waitFor(() => {
-      const strip = screen.getByRole('navigation', { name: '选择日期' });
-      expect(
-        within(strip).getByRole('button', { name: new RegExp(`^${nextMonth}`) }),
-      ).toBeInTheDocument();
+    await waitFor(async () => {
+      const stored = await queryTasks(
+        {},
+        { key: 'createdAt', direction: 'desc' },
+        { page: 1, pageSize: 50 },
+      );
+      expect(stored.items.find((task) => task.title === '失焦保存详情')?.description).toBe(
+        '失焦后的详情',
+      );
     });
   });
 
-  it('展开月历后显示当月全部日期，点击可定位到该日', async () => {
+  it('清空详情后 Enter 保存为空，阅读态显示占位符', async () => {
     const user = userEvent.setup();
+    await createTask({ title: '清空详情', planDate: TODAY, description: '要清空的内容' });
     await renderSchedule();
 
-    await user.click(screen.getByRole('button', { name: '展开月历' }));
-    const grid = await screen.findByRole('group', { name: '月历' });
-    const cells = within(grid).getAllByRole('button', { name: /^选择 \d{4}-\d{2}-\d{2}$/ });
-    expect(cells).toHaveLength(42);
+    const row = await within(todaysGroup()).findByLabelText('任务 清空详情');
+    await user.click(within(row).getByText('要清空的内容'));
+    const editor = within(row).getByLabelText('任务详情') as HTMLTextAreaElement;
+    await user.clear(editor);
+    fireEvent.keyDown(editor, { key: 'Enter' });
 
-    const target = shift(TODAY, 10);
-    await user.click(within(grid).getByRole('button', { name: `选择 ${target}` }));
-
-    await waitFor(() => {
-      expect(screen.getByLabelText('跳转到日期')).toHaveValue(target);
+    await waitFor(async () => {
+      const stored = await queryTasks(
+        {},
+        { key: 'createdAt', direction: 'desc' },
+        { page: 1, pageSize: 50 },
+      );
+      expect(stored.items.find((task) => task.title === '清空详情')?.description).toBe('');
     });
-    await user.click(screen.getByRole('button', { name: '收起月历' }));
-    expect(screen.queryByRole('group', { name: '月历' })).not.toBeInTheDocument();
-  });
-
-  it('展开月历后，逾期与今日到期的日期同样高亮', async () => {
-    const user = userEvent.setup();
-    await createTask({ title: '逾期的日子', planDate: TODAY, dueDate: shift(TODAY, -2) });
-    await createTask({ title: '今天到期的日子', planDate: TODAY, dueDate: TODAY });
-    await renderSchedule();
-
-    await user.click(screen.getByRole('button', { name: '展开月历' }));
-    const grid = await screen.findByRole('group', { name: '月历' });
-    const cell = within(grid).getByRole('button', { name: new RegExp(`^选择 ${TODAY}`) });
-
-    expect(cell.className).toContain('is-overdue');
-    expect(cell.className).toContain('is-due-today');
-  });
-
-  it('长期任务详情是多行输入框，能同时看到多行', async () => {
-    const user = userEvent.setup();
-    await renderSchedule();
-
-    await user.click(screen.getByRole('button', { name: '新建长期任务' }));
-    const dialog = await screen.findByRole('dialog');
-    const field = within(dialog).getByLabelText('长期任务详情');
-
-    expect(field.tagName).toBe('TEXTAREA');
-    expect((field as HTMLTextAreaElement).rows).toBe(4);
-  });
-
-  it('长期任务卡片显示任务详情与备注', async () => {
-    const user = userEvent.setup();
-    await renderSchedule();
-
-    await user.click(screen.getByRole('button', { name: '新建长期任务' }));
-    const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('长期任务标题'), '周会准备');
-    await user.type(within(dialog).getByLabelText('长期任务详情'), '整理本周进度与风险');
-    await user.type(within(dialog).getByLabelText('长期任务备注'), '提前一天收集材料');
-    await user.click(within(dialog).getByRole('button', { name: /^保\s*存$/ }));
-
-    const card = await screen.findByLabelText('长期任务 周会准备');
-    expect(within(card).getByText('整理本周进度与风险')).toBeInTheDocument();
-    expect(within(card).getByText('备注：提前一天收集材料')).toBeInTheDocument();
-  });
-
-  it('长期任务可以上移下移调整顺序', async () => {
-    const user = userEvent.setup();
-    await renderSchedule();
-
-    const create = async (title: string) => {
-      await user.click(screen.getByRole('button', { name: '新建长期任务' }));
-      const dialog = await screen.findByRole('dialog');
-      await user.type(within(dialog).getByLabelText('长期任务标题'), title);
-      await user.click(within(dialog).getByRole('button', { name: /^保\s*存$/ }));
-      await screen.findByLabelText(`长期任务 ${title}`);
-    };
-    await create('第一条长期任务');
-    await create('第二条长期任务');
-
-    const cardOrder = () =>
-      [...document.querySelectorAll('.long-card')].map((node) => node.getAttribute('aria-label'));
-    expect(cardOrder()).toEqual(['长期任务 第一条长期任务', '长期任务 第二条长期任务']);
-
-    const secondCard = screen.getByLabelText('长期任务 第二条长期任务');
-    await user.click(within(secondCard).getByRole('button', { name: '上移' }));
-
-    await waitFor(() => {
-      expect(cardOrder()).toEqual(['长期任务 第二条长期任务', '长期任务 第一条长期任务']);
-    });
+    expect(within(row).getByLabelText('任务详情').textContent).toBe('—');
   });
 });

@@ -382,9 +382,9 @@ Chromium 的 `file://` 是**整机单一源**：
 
 | 文件 | 说明 |
 | --- | --- |
-| [.probe-phase0/probe.html](.probe-phase0/probe.html) | 自包含探针页（14 项断言，无外部资源） |
-| [.probe-phase0/run-all.mjs](.probe-phase0/run-all.mjs) | 9 场景编排（启动/断言/下载/截图/终止） |
-| [.probe-phase0/run-probe.mjs](.probe-phase0/run-probe.mjs) | 单场景 CDP 客户端（备用） |
+| `.probe-phase0/probe.html`（归档时已清理） | 自包含探针页（14 项断言，无外部资源） |
+| `.probe-phase0/run-all.mjs`（归档时已清理） | 9 场景编排（启动/断言/下载/截图/终止） |
+| `.probe-phase0/run-probe.mjs`（归档时已清理） | 单场景 CDP 客户端（备用） |
 | `.probe-phase0/moved/`、`copy-a/`、`copy-b/` | 移动/复制测试副本 |
 
 ### 9.2 结果与截图
@@ -401,11 +401,11 @@ Chromium 的 `file://` 是**整机单一源**：
 
 Chrome 副本 A（可见跨目录键列表，共享行为的直观证据）：
 
-![chrome-copy-a2](.probe-phase0/results/chrome-copy-a2.png)
+（原截图 `.probe-phase0/results/chrome-copy-a2.png` 已随探针临时目录清理）
 
 Edge 首启（首启 `bootCount` 从 1 开始，证明与 Chrome 数据隔离）：
 
-![edge-run1](.probe-phase0/results/edge-run1.png)
+（原截图 `.probe-phase0/results/edge-run1.png` 已随探针临时目录清理）
 
 ---
 

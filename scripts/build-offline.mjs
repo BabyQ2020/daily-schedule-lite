@@ -21,11 +21,15 @@ if (!existsSync(viteBin)) {
 const tmpDir = join(root, '.tmp');
 mkdirSync(tmpDir, { recursive: true });
 
-const result = spawnSync(process.execPath, [viteBin, 'build', '--config', 'vite.config.offline.ts'], {
-  cwd: root,
-  stdio: 'inherit',
-  env: { ...process.env, TMP: tmpDir, TEMP: tmpDir },
-});
+const result = spawnSync(
+  process.execPath,
+  [viteBin, 'build', '--config', 'vite.config.offline.ts'],
+  {
+    cwd: root,
+    stdio: 'inherit',
+    env: { ...process.env, TMP: tmpDir, TEMP: tmpDir },
+  },
+);
 
 if (result.error) {
   console.error(result.error);

@@ -1,5 +1,10 @@
 @import 'tailwindcss/theme.css' layer(theme);
-@import 'tailwindcss/utilities.css' layer(utilities);
+@import 'tailwindcss/utilities.css' layer(utilities) source(none);
+
+/* 只扫描源码，保证构建产物可复现：
+   自动扫描会把 docs/、交付产物等非源码文件里的类名也算进去。 */
+@source "../../src";
+@source "../../index.html";
 
 /* 说明：只引入 Tailwind 的主题变量与工具类，不引入 preflight，
    以免其全局重置与 Ant Design 组件样式冲突。 */
@@ -41,15 +46,77 @@ body {
 /* ---------- 应用外壳 ---------- */
 
 .app-shell {
+  display: flex;
   min-height: 100vh;
 }
 
 .app-sider {
   position: sticky;
   top: 0;
+  display: flex;
+  flex-direction: column;
+  width: 208px;
+  flex: 0 0 208px;
   height: 100vh;
   overflow: auto;
+  background: var(--app-surface);
   border-right: 1px solid var(--app-border);
+  z-index: 20;
+}
+
+.app-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 12px 16px;
+}
+
+.app-nav__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  color: var(--app-text);
+  font-size: 14px;
+  line-height: 1.35;
+  text-decoration: none;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+
+.app-nav__item:hover {
+  background: #f1f5f9;
+  color: var(--app-text);
+}
+
+.app-nav__item.is-active {
+  background: #e8efff;
+  color: var(--app-primary);
+  font-weight: 600;
+}
+
+.app-nav__item:focus-visible {
+  outline: 2px solid var(--app-primary);
+  outline-offset: 2px;
+}
+
+.app-nav__icon {
+  display: inline-flex;
+  font-size: 16px;
+}
+
+.app-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 100vh;
+}
+
+.app-main .app-content {
+  flex: 1 0 auto;
 }
 
 .app-brand {
@@ -57,6 +124,8 @@ body {
   align-items: center;
   gap: 10px;
   padding: 18px 20px 10px;
+  color: inherit;
+  text-decoration: none;
 }
 
 .app-brand__logo {
@@ -642,14 +711,10 @@ mark.search-hit {
 }
 
 .schedule-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(320px, 3fr);
-  gap: 16px;
-  align-items: start;
+  display: block;
 }
 
-.schedule-left,
-.schedule-right {
+.schedule-left {
   min-width: 0;
   max-height: calc(100vh - 236px);
   overflow-y: auto;
@@ -804,9 +869,13 @@ mark.search-hit {
 .task-row {
   display: grid;
   grid-template-columns:
-    minmax(96px, 1.1fr) minmax(150px, 1.5fr) 56px 84px 112px
-    minmax(110px, 1fr) 28px;
+    minmax(96px, 18%) minmax(180px, 40%) minmax(56px, 6%) minmax(64px, 7%)
+    minmax(104px, 13%) minmax(90px, 1fr) 32px;
   gap: 8px;
+  align-items: start;
+}
+
+.task-table__head {
   align-items: center;
 }
 
@@ -848,6 +917,73 @@ mark.search-hit {
 
 .task-row__cell {
   min-width: 0;
+}
+
+/* 行内可编辑文本：阅读态最多两行，点击进入编辑 */
+.task-inline-wrap {
+  min-width: 0;
+}
+
+.task-inline {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-height: 20px;
+  padding: 1px 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #0f172a;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-radius: 4px;
+  outline: none;
+  cursor: text;
+}
+
+.task-inline:hover {
+  background: #f1f5f9;
+}
+
+.task-inline:focus-visible {
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.35);
+}
+
+.task-inline--expanded {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+
+.task-inline--empty {
+  color: #94a3b8;
+}
+
+.task-inline--editing {
+  padding: 1px 2px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: none;
+}
+
+.task-inline__toggle {
+  display: inline-block;
+  margin: 2px 0 0 2px;
+  padding: 0;
+  font-size: 12px;
+  color: var(--app-primary);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.task-inline__toggle:hover {
+  text-decoration: underline;
+}
+
+.task-row__detail {
+  font-size: 12.5px;
+  color: #0f172a;
 }
 
 .task-row__title {
@@ -928,6 +1064,12 @@ mark.search-hit {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+
+.long-panel__toolbar {
+  display: flex;
+  justify-content: flex-end;
   gap: 8px;
 }
 
@@ -1078,18 +1220,6 @@ mark.search-hit {
 }
 
 @media (max-width: 1024px) {
-  .schedule-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .schedule-right {
-    display: none;
-  }
-
-  .schedule-head__mobile {
-    display: inline-flex;
-  }
-
   .schedule-left {
     max-height: none;
   }
@@ -1419,4 +1549,82 @@ mark.search-hit {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+/* ---------- 左侧导航：窄窗口收成图标条 ---------- */
+
+@media (max-width: 900px) {
+  .app-sider {
+    width: 64px;
+    flex-basis: 64px;
+  }
+
+  .app-brand {
+    justify-content: center;
+    padding: 14px 0 8px;
+  }
+
+  .app-brand__text {
+    display: none;
+  }
+
+  .app-nav {
+    padding: 8px;
+  }
+
+  .app-nav__item {
+    justify-content: center;
+    padding: 10px 0;
+  }
+
+  .app-nav__label {
+    display: none;
+  }
+}
+
+/* ---------- 任务行：窄窗口改为纵向卡片 ---------- */
+
+@media (max-width: 1024px) {
+  .task-table__head {
+    display: none;
+  }
+
+  .task-row {
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'title title title title actions'
+      'detail detail detail detail detail'
+      'priority status due note note';
+    row-gap: 8px;
+    padding: 10px 12px;
+  }
+
+  .task-row__cell--title {
+    grid-area: title;
+  }
+
+  .task-row__cell--detail {
+    grid-area: detail;
+  }
+
+  .task-row__cell--priority {
+    grid-area: priority;
+  }
+
+  .task-row__cell--status {
+    grid-area: status;
+  }
+
+  .task-row__cell--due {
+    grid-area: due;
+  }
+
+  .task-row__cell--note {
+    grid-area: note;
+  }
+
+  .task-row__actions {
+    grid-area: actions;
+    align-self: start;
+  }
 }

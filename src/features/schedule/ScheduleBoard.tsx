@@ -7,6 +7,7 @@ import dayjs from 'dayjs';
 import { LoadingState } from '@/components/states/LoadingState';
 import type { Task, TaskPriority, TaskStatus } from '@/domain/types';
 import { addDays, parseISODate, toISODate, type ISODate } from '@/lib/period';
+import { InlineEditableText } from '@/features/schedule/InlineEditableText';
 import {
   createTask,
   queryTasks,
@@ -86,18 +87,14 @@ function taskAlertOf(task: Task, today: ISODate): TaskAlert {
  */
 function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISODate }) {
   const { message, modal } = App.useApp();
-  const [title, setTitle] = useState(task.title);
-  const [description, setDescription] = useState(task.description);
   const [note, setNote] = useState(task.note);
   const [saving, setSaving] = useState(false);
   const [moveOpen, setMoveOpen] = useState(false);
   const [moveDate, setMoveDate] = useState<string>(task.planDate ?? date);
 
   useEffect(() => {
-    setTitle(task.title);
-    setDescription(task.description);
     setNote(task.note);
-  }, [task.id, task.title, task.description, task.note]);
+  }, [task.id, task.note]);
 
   const alert = taskAlertOf(task, today);
   const overdue = alert === 'overdue';
@@ -132,42 +129,36 @@ function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISOD
       aria-label={`任务 ${task.title}`}
       data-task-id={task.id}
     >
-      <div className="task-row__cell">
-        <Input
-          variant="borderless"
+      <div className="task-row__cell task-row__cell--title">
+        <InlineEditableText
+          value={task.title}
+          ariaLabel="任务标题"
           className="task-row__title"
-          value={title}
           disabled={saving}
-          aria-label="任务标题"
-          onChange={(event) => setTitle(event.target.value)}
-          onBlur={() => {
-            const next = title.trim();
-            if (next.length === 0) {
-              setTitle(task.title);
-              return;
-            }
-            if (next !== task.title) void save({ title: next });
+          onSave={(next) => {
+            const trimmed = next.trim();
+            if (trimmed.length === 0 || trimmed === task.title) return;
+            return save({ title: trimmed });
           }}
-          onPressEnter={(event) => event.currentTarget.blur()}
         />
       </div>
 
-      <div className="task-row__cell">
-        <Input
-          variant="borderless"
-          className="task-row__text"
-          placeholder="—"
-          value={description}
-          aria-label="任务详情"
-          onChange={(event) => setDescription(event.target.value)}
-          onBlur={() => {
-            if (description !== task.description) void save({ description });
+      <div className="task-row__cell task-row__cell--detail">
+        <InlineEditableText
+          value={task.description}
+          ariaLabel="任务详情"
+          className="task-row__detail"
+          allowNewline
+          allowExpand
+          disabled={saving}
+          onSave={(next) => {
+            if (next === task.description) return;
+            return save({ description: next });
           }}
-          onPressEnter={(event) => event.currentTarget.blur()}
         />
       </div>
 
-      <div className="task-row__cell">
+      <div className="task-row__cell task-row__cell--priority">
         <Dropdown
           trigger={['click']}
           menu={{
@@ -184,7 +175,7 @@ function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISOD
         </Dropdown>
       </div>
 
-      <div className="task-row__cell">
+      <div className="task-row__cell task-row__cell--status">
         <Dropdown
           trigger={['click']}
           menu={{
@@ -201,7 +192,7 @@ function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISOD
         </Dropdown>
       </div>
 
-      <div className="task-row__cell">
+      <div className="task-row__cell task-row__cell--due">
         <DatePicker
           size="small"
           variant="borderless"
@@ -214,7 +205,7 @@ function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISOD
         />
       </div>
 
-      <div className="task-row__cell">
+      <div className="task-row__cell task-row__cell--note">
         <Input
           variant="borderless"
           className="task-row__text"

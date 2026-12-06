@@ -5,11 +5,14 @@ import { LoadingState } from '@/components/states/LoadingState';
 import { AppLayout } from '@/components/layout/AppLayout';
 
 /**
- * 路由级懒加载：首屏只加载日程页依赖，其余页面按需拉取。
+ * 路由级懒加载：首屏只加载当前页依赖，其余页面按需拉取。
  * 每个页面是命名导出，这里转成默认导出供 lazy 使用。
  */
 const SchedulePage = lazy(() =>
   import('@/pages/SchedulePage').then((module) => ({ default: module.SchedulePage })),
+);
+const LongTermPage = lazy(() =>
+  import('@/pages/LongTermPage').then((module) => ({ default: module.LongTermPage })),
 );
 const SettingsPage = lazy(() =>
   import('@/pages/SettingsPage').then((module) => ({ default: module.SettingsPage })),
@@ -34,20 +37,34 @@ function PageFallback() {
   return <LoadingState tip="正在加载页面…" />;
 }
 
-/** 路由表：日程为首页，`#/tasks` 重定向到首页，旧页面仅保留地址可达。 */
+/**
+ * 路由表：
+ * - `/daily` 每日日程（首页；`/` 与旧 `#/tasks` 都重定向到这里）
+ * - `/long-term` 长期任务
+ * - 其余旧页面保留地址可达。
+ */
 export function AppRoutes() {
   return (
     <Routes>
       <Route element={<AppLayout />}>
+        <Route index element={<Navigate to="/daily" replace />} />
         <Route
-          index
+          path="daily"
           element={
             <Suspense fallback={<PageFallback />}>
               <SchedulePage />
             </Suspense>
           }
         />
-        <Route path="tasks" element={<Navigate to="/" replace />} />
+        <Route
+          path="long-term"
+          element={
+            <Suspense fallback={<PageFallback />}>
+              <LongTermPage />
+            </Suspense>
+          }
+        />
+        <Route path="tasks" element={<Navigate to="/daily" replace />} />
         <Route
           path="settings"
           element={
