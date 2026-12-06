@@ -6,6 +6,19 @@
 >
 > **接手开发请先读 [`docs/HANDOFF.md`](docs/HANDOFF.md)**：里面有环境、构建、改版流程、数据模型、排错与已知限制。
 
+## 离线版（双击 index.html，无需任何服务）
+
+本仓库同时保存「HTML + 本地资源目录」的完全离线版，可直接用 Chrome / Edge 打开，不需要 localhost、不需要 Node、不需要联网：
+
+- 交付目录：[`Work_Lite_Offline/`](Work_Lite_Offline/) —— 双击其中的 `index.html` 即可使用
+- 使用说明：[`Work_Lite_Offline/使用说明.md`](Work_Lite_Offline/使用说明.md)
+- 重新构建：`npm run build:offline` → `npm run verify:offline-dist` → `npm run package:offline`
+- 技术记录：[阶段 1 验收报告](阶段1_离线运行改造验收报告.md)（114 项检查）、[Phase 0 探针报告](Phase0_file协议探针实验报告.md)
+
+离线版的构建方式：独立配置 [`vite.config.offline.ts`](vite.config.offline.ts) 输出单包 IIFE + 相对路径，并由 [`offline/classic-html.ts`](offline/classic-html.ts) 把 Vite 注入的 `type="module" crossorigin` 改写为经典脚本；不注册 Service Worker（`virtual:pwa-register` 由 `offline/pwa-register-stub.ts` 顶替）。**业务源码与数据库结构未做任何改动。**
+
+> 注意：离线版（`file://`）与便携版（`http://127.0.0.1:4180`）是两套数据，需通过「数据 → 导出/导入备份」迁移。同一浏览器下所有 `file://` 副本共享同一份 IndexedDB——**复制文件夹不等于复制数据**。
+
 ## 技术栈
 
 | 层   | 选型                                      | 说明                                             |
@@ -34,6 +47,9 @@ npm run isolation:baseline # 重建哈希基线（确认改动都是自己做的
 npm run package        # 打 Windows 便携版（方案 A：内置 .NET 服务，约 1.75 MB）
 npm run package:node   # 同上，但内置 Node 运行时不依赖 .NET（约 97 MB，老系统兜底）
 npm run package:full   # 先 build 再打方案 A 包
+npm run build:offline      # 离线版构建（file:// 直接打开，输出 dist-offline/）
+npm run verify:offline-dist # 校验离线产物（相对路径 / 无 module / 无远程资源）
+npm run package:offline    # 产出 Work_Lite_Offline/ 交付目录
 ```
 
 ## 目录结构

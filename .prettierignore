@@ -6,3 +6,5 @@ docs/architecture/P3.2_S1.1_closure_report.md
 
 # 救援页是需要逐字节受控的单文件（测试会读其内联脚本），不要重排
 public/tools/rescue-export.html
+
+dist-offline/

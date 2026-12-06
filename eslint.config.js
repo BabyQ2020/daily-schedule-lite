@@ -10,6 +10,8 @@ export default tseslint.config(
       'coverage/',
       'node_modules/',
       'release/',
+      'dist-offline/',
+      '.verify/',
       '.npm-cache/',
       '.tmp/',
       'vite.config.ts',

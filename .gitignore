@@ -10,3 +10,7 @@ packaging/app.ico
 *.local
 npm-debug.log*
 .DS_Store
+
+dist-offline/
+
+.verify/
