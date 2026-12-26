@@ -2,6 +2,7 @@ import type { WorkbenchDatabase } from '@/db/db';
 import { db } from '@/db/db';
 import type { DailyPlan, Task, WorkLog } from '@/domain/types';
 import type { ISODate } from '@/lib/period';
+import { completionDateOf } from '@/lib/completion-date';
 import { getPlan } from '@/repositories/plans';
 import { queryLogs } from '@/repositories/logs';
 
@@ -76,8 +77,15 @@ export async function loadTodayBoard(
     (task) => isOpenTask(task) && !overdueIds.has(task.id) && !plannedIdSet.has(task.id),
   );
 
-  const doneToday = (await database.tasks.where('completedAt').startsWith(today).toArray())
-    .filter((task) => task.status === 'done' && !isDeletedTask(task))
+  // 完成日期可能是 V2.4 的本地日历日期，也可能是旧版完整时间戳。
+  // 不能只用 startsWith(today) 查字符串索引，否则旧时间戳会按 UTC 日期漏计/错计。
+  const doneToday = (await database.tasks.toArray())
+    .filter(
+      (task) =>
+        task.status === 'done' &&
+        !isDeletedTask(task) &&
+        completionDateOf(task.completedAt) === today,
+    )
     .sort((left, right) => (right.completedAt ?? '').localeCompare(left.completedAt ?? ''));
 
   const logs = await queryLogs(

@@ -3,6 +3,7 @@ import { db } from '@/db/db';
 import type { Id, Project, ReportKind, Task, WorkLog } from '@/domain/types';
 import type { ISODate, Period } from '@/lib/period';
 import { toISODate } from '@/lib/period';
+import { completionDateOf } from '@/lib/completion-date';
 
 import {
   accumulateProgress,
@@ -62,15 +63,6 @@ function isOpen(task: Task): boolean {
   return task.status !== 'done' && task.status !== 'cancelled' && task.archivedAt === null;
 }
 
-/** completedAt 是 ISO 时间戳，按本地日历取日期，避免时区把完成时间算到隔天。 */
-function completedDateOf(task: Task): ISODate | null {
-  if (task.completedAt === null) {
-    return null;
-  }
-  const parsed = new Date(task.completedAt);
-  return Number.isNaN(parsed.getTime()) ? null : toISODate(parsed);
-}
-
 function inPeriod(date: ISODate | null, period: Period): boolean {
   return date !== null && date >= period.start && date <= period.end;
 }
@@ -93,7 +85,9 @@ export async function loadPeriodStats(
   const plannedOpen = planned.filter(isOpen);
   const plannedDone = planned.filter((task) => task.status === 'done').length;
   const completedTasks = tasks
-    .filter((task) => task.status === 'done' && inPeriod(completedDateOf(task), period))
+    .filter(
+      (task) => task.status === 'done' && inPeriod(completionDateOf(task.completedAt), period),
+    )
     .sort((left, right) => ((left.completedAt ?? '') < (right.completedAt ?? '') ? 1 : -1));
 
   // 待结转＝计划在期内、期末仍未完成，且不算逾期（无截止日期，或截止日期在期末之后）。

@@ -1,6 +1,7 @@
 import Dexie, { type Table } from 'dexie';
 
 import type { LongTask, LongTaskException, LongTaskRuleVersion } from '@/domain/long-task';
+import type { LegacyArchiveRecord, Note } from '@/domain/notes';
 import type {
   BackupTableName,
   DailyPlan,
@@ -13,11 +14,14 @@ import type {
   WorkLog,
 } from '@/domain/types';
 
-/** IndexedDB 数据库名（单库单用户）。新版独立库名，避免与旧版 8 表库混淆。 */
-export const DB_NAME = 'daily-schedule-lite';
+/**
+ * V3 使用独立数据库名。file:// 下不同目录共享同一个 origin，所以绝不能靠
+ * 目录隔离数据；旧版 `daily-schedule-lite` 保持原样，V3 只读写自己的库。
+ */
+export const DB_NAME = 'work-lite-v3';
 
-/** IndexedDB 结构版本：只有增删表/索引时才递增。v2 = P3.2-S1（11 表）。 */
-export const DB_VERSION = 2;
+/** IndexedDB 结构版本：v3 = 独立 V3 库 + notes + legacyArchive。 */
+export const DB_VERSION = 3;
 
 /** 数据结构版本：进入备份文件，字段语义变化时递增。v2 = 新增 tasks.deletedAt 与长期任务三表。 */
 export const SCHEMA_VERSION = 2;
@@ -104,6 +108,13 @@ export const V2_STORES: Record<string, string> = {
     'id, taskId, occurrenceDate, [taskId+occurrenceDate], &[taskId+occurrenceDate+revision]',
 };
 
+/** V3 的本地表。旧表只为兼容读取/迁移保留；界面不再使用标签、日志、报告等实体。 */
+export const V3_STORES: Record<string, string> = {
+  ...V2_STORES,
+  notes: 'id, category, isPinned, sortOrder, updatedAt, deletedAt',
+  legacyArchive: 'id, kind, archivedAt',
+};
+
 export class WorkbenchDatabase extends Dexie {
   declare tasks: Table<Task, string>;
   declare projects: Table<Project, string>;
@@ -116,6 +127,8 @@ export class WorkbenchDatabase extends Dexie {
   declare longTasks: Table<LongTask, string>;
   declare longTaskRuleVersions: Table<LongTaskRuleVersion, string>;
   declare longTaskExceptions: Table<LongTaskException, string>;
+  declare notes: Table<Note, string>;
+  declare legacyArchive: Table<LegacyArchiveRecord, string>;
 
   constructor(name: string = DB_NAME) {
     super(name);
@@ -134,6 +147,8 @@ export class WorkbenchDatabase extends Dexie {
             if (task.deletedAt === undefined) task.deletedAt = null;
           });
       });
+    // V3 是独立库，正常情况下不会从旧库升级到这里；仍保留声明以便测试和未来扩容。
+    this.version(3).stores(V3_STORES);
   }
 }
 

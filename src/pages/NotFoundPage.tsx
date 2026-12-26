@@ -14,7 +14,7 @@ export function NotFoundPage() {
         subTitle="地址可能输入有误，或该功能尚未提供。"
         extra={
           <Button type="primary" onClick={() => navigate('/')}>
-            返回仪表盘
+            返回日程
           </Button>
         }
       />

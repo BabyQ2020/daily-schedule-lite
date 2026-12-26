@@ -47,7 +47,11 @@ export interface TaskCreateInput {
   title: string;
   description?: string;
   projectId?: Id | null;
+  /** V2.3：关联的长期任务 id；只保存引用，不复制长期任务数据。 */
+  longTaskId?: Id | null;
   status?: TaskStatus;
+  /** V2.4：用户选择的实际完成日期（本地日历 YYYY-MM-DD 或兼容时间戳）。 */
+  completedAt?: string | null;
   priority?: TaskPriority;
   planDate?: ISODate | null;
   dueDate?: ISODate | null;
@@ -61,7 +65,16 @@ export interface TaskUpdateInput {
   title?: string;
   description?: string;
   projectId?: Id | null;
+  /** V2.3：不传 = 保持原关联；传 null = 清除关联。 */
+  longTaskId?: Id | null;
   status?: TaskStatus;
+  /**
+   * V2.4：显式设置实际完成日期。
+   * - 不传：完成状态保持不变时保留原值；非完成→完成且无原值时回退到当前时间；
+   * - 传 null：表示完成日期留空；
+   * - 任务不是 done 时无论传什么都会清空。
+   */
+  completedAt?: string | null;
   priority?: TaskPriority;
   planDate?: ISODate | null;
   dueDate?: ISODate | null;
@@ -86,16 +99,26 @@ function requireTitle(title: string): string {
   return trimmed;
 }
 
-/** 完成时间与状态保持一致：进入 done 时补时间，离开 done 时清空。 */
+/** 完成日期与状态保持一致：进入 done 时接受用户选择，离开 done 时清空。 */
 function resolveCompletion(
-  status: TaskStatus,
-  completedAt: string | null,
+  nextStatus: TaskStatus,
+  previousStatus: TaskStatus,
+  previousCompletedAt: string | null,
+  explicitCompletedAt: string | null | undefined,
   now: string,
 ): string | null {
-  if (status === 'done') {
-    return completedAt ?? now;
+  if (nextStatus !== 'done') {
+    return null;
   }
-  return null;
+  if (explicitCompletedAt !== undefined) {
+    return explicitCompletedAt;
+  }
+  if (previousStatus === 'done') {
+    // 历史任务可能没有完成日期；仅修改标题等普通字段时不得自动补成今天。
+    return previousCompletedAt;
+  }
+  // 兼容不经过表单/服务而直接调用仓库的旧调用：第一次进入 done 时仍记录时间戳。
+  return now;
 }
 
 /**
@@ -103,10 +126,18 @@ function resolveCompletion(
  * 缺失一律视为「未删除」，绝不当成已删除处理。
  */
 function normalizeTask(task: Task): Task {
-  if (Object.prototype.hasOwnProperty.call(task, 'deletedAt')) {
+  const hasDeletedAt = Object.prototype.hasOwnProperty.call(task, 'deletedAt');
+  const hasLongTaskId = Object.prototype.hasOwnProperty.call(task, 'longTaskId');
+  const hasCompletedAt = Object.prototype.hasOwnProperty.call(task, 'completedAt');
+  if (hasDeletedAt && hasLongTaskId && hasCompletedAt) {
     return task;
   }
-  return { ...task, deletedAt: null };
+  return {
+    ...task,
+    deletedAt: hasDeletedAt ? task.deletedAt : null,
+    longTaskId: hasLongTaskId ? task.longTaskId : null,
+    completedAt: hasCompletedAt ? task.completedAt : null,
+  };
 }
 
 function matchesDeletion(task: Task, scope: DeletionScope): boolean {
@@ -280,11 +311,13 @@ export async function createTask(
     title: requireTitle(input.title),
     description: input.description ?? '',
     projectId: input.projectId ?? null,
+    longTaskId: input.longTaskId ?? null,
     status,
     priority: input.priority ?? 'medium',
     planDate: input.planDate ?? null,
     dueDate: input.dueDate ?? null,
-    completedAt: resolveCompletion(status, null, now),
+    completedAt:
+      status === 'done' ? (input.completedAt !== undefined ? input.completedAt : now) : null,
     parentId: input.parentId ?? null,
     tags: [...(input.tags ?? [])],
     note: input.note ?? '',
@@ -322,6 +355,7 @@ export async function updateTask(
       ...(patch.title !== undefined ? { title: requireTitle(patch.title) } : {}),
       ...(patch.description !== undefined ? { description: patch.description } : {}),
       ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
+      ...(patch.longTaskId !== undefined ? { longTaskId: patch.longTaskId } : {}),
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
       ...(patch.planDate !== undefined ? { planDate: patch.planDate } : {}),
       ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate } : {}),
@@ -329,7 +363,13 @@ export async function updateTask(
       ...(patch.tags !== undefined ? { tags: [...patch.tags] } : {}),
       ...(patch.note !== undefined ? { note: patch.note } : {}),
       status: nextStatus,
-      completedAt: resolveCompletion(nextStatus, existing.completedAt, now),
+      completedAt: resolveCompletion(
+        nextStatus,
+        existing.status,
+        existing.completedAt,
+        patch.completedAt,
+        now,
+      ),
       updatedAt: nextUpdatedAt(existing.updatedAt, now),
     };
     await database.tasks.put(next);

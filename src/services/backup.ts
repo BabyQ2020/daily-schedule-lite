@@ -159,6 +159,9 @@ const projectSchema = z
     archivedAt: timestamp.nullable(),
     createdAt: timestamp,
     updatedAt: timestamp,
+    // V2.6 新生命周期字段：可选以兼容旧备份；出现时必须合法，随 passthrough 原样导出/恢复。
+    lifecycle: z.enum(['research', 'active', 'ended']).optional(),
+    endedAt: isoDate.nullable().optional(),
   })
   .passthrough();
 
@@ -169,11 +172,14 @@ const taskSchemaV1 = z
     title: z.string().min(1),
     description: z.string(),
     projectId: z.string().nullable(),
+    /** V2.3：可选长期任务引用；旧备份没有该字段，归一化为 null。 */
+    longTaskId: z.string().min(1).nullable().optional(),
     status: z.enum(['todo', 'doing', 'done', 'cancelled']),
     priority: prioritySchema,
     planDate: isoDate.nullable(),
     dueDate: isoDate.nullable(),
-    completedAt: timestamp.nullable(),
+    /** V2.4：旧备份可能没有该字段；新版为实际完成日期（YYYY-MM-DD）或历史时间戳。 */
+    completedAt: timestamp.nullable().optional(),
     parentId: z.string().nullable(),
     tags: z.array(z.string()),
     note: z.string(),
@@ -539,6 +545,9 @@ export function validateReferences(data: BackupDataV2): string[] {
     if (task.projectId !== null && !projectIds.has(task.projectId)) {
       errors.push(`任务「${task.title}」引用了不存在的项目：${task.projectId}`);
     }
+    if (task.longTaskId != null && !longTaskIds.has(task.longTaskId)) {
+      errors.push(`任务「${task.title}」引用了不存在的长期任务：${task.longTaskId}`);
+    }
     if (task.parentId !== null && !taskIds.has(task.parentId)) {
       errors.push(`任务「${task.title}」引用了不存在的父任务：${task.parentId}`);
     }
@@ -771,6 +780,8 @@ function normalizeBackupData(data: BackupDataV1 | BackupDataV2): BackupDataV2 {
   const tasks = (candidate.tasks ?? []).map((task) => ({
     ...task,
     deletedAt: task.deletedAt ?? null,
+    longTaskId: task.longTaskId ?? null,
+    completedAt: task.completedAt ?? null,
   })) as Task[];
   return {
     projects: candidate.projects ?? [],

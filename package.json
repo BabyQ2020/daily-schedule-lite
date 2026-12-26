@@ -1,9 +1,9 @@
 {
   "name": "daily-schedule-lite",
   "private": true,
-  "version": "1.0.0",
+  "version": "3.0.0",
   "type": "module",
-  "description": "Work Lite V2.0：每日日程 + 长期任务的完全离线本地应用（HTML + 本地资源目录，file:// 直接打开）",
+  "description": "Work Lite V3.0：本地优先、完全离线的日程、任务、项目与笔记应用（HTML + 本地资源目录，file:// 直接打开）",
   "scripts": {
     "dev": "vite",
     "build": "node scripts/build-offline.mjs",

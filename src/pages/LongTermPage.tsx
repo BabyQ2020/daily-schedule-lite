@@ -1,23 +1,24 @@
 import { PageContainer } from '@/components/PageContainer';
+import { QuickScrollButtons } from '@/components/QuickScrollButtons';
 import { LongTasksPanel } from '@/features/long-tasks/LongTasksPanel';
 import { toISODate } from '@/lib/period';
 
 /**
- * 长期任务页：承载原有的长期任务规则管理（新增 / 编辑 / 规则调整 / 单次例外 /
- * 排序 / 暂停 / 结束 / 重新启用）。
- *
- * 直接复用 `LongTasksPanel`，只把外层的双栏布局换成整页容器；
- * 规则引擎、守卫、仓储与数据保存方式都没有变化。
+ * 项目（长期任务）页：预研 / 启用 / 结束三态生命周期、轻量行内编辑和回收站。
+ * 旧的重复规则字段只读兼容，不再在此页展示或执行。
  */
 export function LongTermPage() {
   const today = toISODate(new Date());
 
   return (
-    <PageContainer
-      title="长期任务"
-      description="维护每天 / 每周 / 每月重复出现的任务；规则按日期生效，单次调整只影响当天。"
-    >
-      <LongTasksPanel today={today} variant="page" />
-    </PageContainer>
+    <>
+      <PageContainer
+        title="项目"
+        description="长期推进的事情集中在这里：先预研，决定推进时启用，结束时记下实际结束日期。"
+      >
+        <LongTasksPanel today={today} variant="page" />
+      </PageContainer>
+      <QuickScrollButtons />
+    </>
   );
 }

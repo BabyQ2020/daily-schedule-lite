@@ -186,7 +186,7 @@ const V1_TABLE_COUNTS = {
   meta: 1,
 } as const;
 
-describe('S8 演练 A：v1 八表升级到 v2 十一表', () => {
+describe('S8 演练 A：v1 八表升级到 V3 十三表', () => {
   it('计数不变、deletedAt 齐备、新表为空、索引可查', async () => {
     const name = nextName();
     const { v1 } = await seedV1(name);
@@ -202,6 +202,8 @@ describe('S8 演练 A：v1 八表升级到 v2 十一表', () => {
         'longTaskExceptions',
         'longTaskRuleVersions',
         'longTasks',
+        'notes',
+        'legacyArchive',
         'meta',
         'projects',
         'reports',
@@ -265,7 +267,7 @@ describe('S8 演练 B：升级失败后仍可重试', () => {
     const retry = createDatabase(name);
     opened.push(retry);
     await retry.open();
-    expect(retry.verno).toBe(2);
+    expect(retry.verno).toBe(3);
     expect(await retry.tasks.count()).toBe(2);
     expect((await retry.tasks.toArray()).every((task) => task.deletedAt === null)).toBe(true);
   });

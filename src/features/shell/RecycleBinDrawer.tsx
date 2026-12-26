@@ -1,14 +1,16 @@
 import { useState } from 'react';
 
-import { App, Button, Drawer, Popconfirm, Space, Table, Tabs, Tag } from 'antd';
+import { App, Button, Drawer, Empty, Popconfirm, Space, Table, Tabs } from 'antd';
 
-import type { LongTask } from '@/domain/long-task';
+import { resolveLongTaskLifecycle } from '@/domain/long-task-lifecycle';
+import { noteCategoryName, type Note } from '@/domain/notes';
 import type { Task } from '@/domain/types';
+import { listNoteCategories } from '@/services/noteCategories';
+import { listDeletedNotes, purgeNote, restoreNote } from '@/services/notes';
 import type { LongTaskAggregate } from '@/services/long-tasks/service';
 import { listDeleted, purge, restore } from '@/services/long-tasks/service';
 import { listDeletedTasks, purgeTasks, restoreTasks } from '@/services/tasks/service';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Empty } from 'antd';
 
 const PAGE = { page: 1, pageSize: 100 } as const;
 
@@ -109,9 +111,11 @@ function LongTaskTab() {
 
   return (
     <div className="recycle-panel">
-      <p className="list-hint">长期任务删除后进这里；恢复不会自动重新启用已结束的任务。</p>
+      <p className="list-hint">
+        项目删除后进这里；恢复后保持删除前的状态与日期，不会自动重新启用。
+      </p>
       {rows.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="回收站里没有长期任务" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="回收站里没有项目" />
       ) : (
         <Table<LongTaskAggregate>
           rowKey={(row) => row.task.id}
@@ -125,11 +129,20 @@ function LongTaskTab() {
               render: (_value, row) => row.task.title,
             },
             {
-              title: '规则',
-              width: 120,
+              title: '状态',
+              width: 130,
               render: (_value, row: LongTaskAggregate) => {
-                const task: LongTask = row.task;
-                return <Tag bordered={false}>{task.events.length} 条生命周期记录</Tag>;
+                const lifecycle = resolveLongTaskLifecycle(row.task);
+                return (
+                  <Space size={6}>
+                    <span className={`lifecycle-status lifecycle-status--${lifecycle.status}`}>
+                      {{ research: '预研', active: '启用', ended: '结束' }[lifecycle.status]}
+                    </span>
+                    {lifecycle.status === 'ended' && lifecycle.endedAt ? (
+                      <span className="recycle-ended-date">{lifecycle.endedAt}</span>
+                    ) : null}
+                  </Space>
+                );
               },
             },
             {
@@ -152,7 +165,7 @@ function LongTaskTab() {
                   </Button>
                   <Popconfirm
                     title="彻底删除？"
-                    description="会连同规则版本与例外记录一起删除，无法撤销。"
+                    description="彻底删除后无法恢复；关联的每日任务会保留，只解除所属项目。"
                     okText="彻底删除"
                     cancelText="取消"
                     onConfirm={() =>
@@ -176,7 +189,81 @@ function LongTaskTab() {
   );
 }
 
-/** 回收站抽屉：普通任务与长期任务两个页签。 */
+function NoteTab() {
+  const { message } = App.useApp();
+  const rows = useLiveQuery(() => listDeletedNotes(), []);
+  const customCategories = useLiveQuery(() => listNoteCategories(), []) ?? [];
+  const [busy, setBusy] = useState(false);
+
+  async function run(action: () => Promise<unknown>, ok: string) {
+    setBusy(true);
+    try {
+      await action();
+      message.success(ok);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '操作失败。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="recycle-panel">
+      <p className="list-hint">笔记删除后进这里；恢复后回到普通笔记末尾，不会改变置顶分组。</p>
+      {rows === undefined ? null : rows.length === 0 ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="回收站里没有笔记" />
+      ) : (
+        <Table<Note>
+          rowKey="id"
+          size="small"
+          pagination={false}
+          dataSource={rows}
+          columns={[
+            {
+              title: '标题',
+              ellipsis: true,
+              render: (_value, record) => record.title || '无标题笔记',
+            },
+            {
+              title: '分类',
+              width: 88,
+              render: (_value, record) => noteCategoryName(record.category, customCategories),
+            },
+            {
+              title: '操作',
+              width: 150,
+              render: (_value, record) => (
+                <Space size="small">
+                  <Button
+                    type="link"
+                    size="small"
+                    disabled={busy}
+                    onClick={() => void run(() => restoreNote(record.id), '已恢复')}
+                  >
+                    恢复
+                  </Button>
+                  <Popconfirm
+                    title="彻底删除？"
+                    description="彻底删除后无法恢复。"
+                    okText="彻底删除"
+                    cancelText="取消"
+                    onConfirm={() => void run(() => purgeNote(record.id), '已彻底删除')}
+                  >
+                    <Button type="link" size="small" danger disabled={busy}>
+                      彻底删除
+                    </Button>
+                  </Popconfirm>
+                </Space>
+              ),
+            },
+          ]}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 回收站抽屉：普通任务、项目与笔记三个页签。 */
 export function RecycleBinDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <Drawer
@@ -190,7 +277,8 @@ export function RecycleBinDrawer({ open, onClose }: { open: boolean; onClose: ()
       <Tabs
         items={[
           { key: 'tasks', label: '普通任务', children: <TaskTab /> },
-          { key: 'long', label: '长期任务', children: <LongTaskTab /> },
+          { key: 'long', label: '项目', children: <LongTaskTab /> },
+          { key: 'notes', label: '笔记', children: <NoteTab /> },
         ]}
       />
     </Drawer>

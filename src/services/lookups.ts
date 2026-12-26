@@ -6,3 +6,5 @@
 export { listProjects } from '@/repositories/projects';
 export { listTags } from '@/repositories/tags';
 export { listTasks } from '@/repositories/tasks';
+export { listLongTaskOptions } from '@/repositories/long-tasks';
+export type { LongTaskOption } from '@/repositories/long-tasks';

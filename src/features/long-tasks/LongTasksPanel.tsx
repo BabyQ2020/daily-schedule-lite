@@ -1,44 +1,40 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { useLiveQuery } from 'dexie-react-hooks';
-import {
-  App,
-  Button,
-  Checkbox,
-  DatePicker,
-  Dropdown,
-  Empty,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Segmented,
-  Select,
-  Space,
-  Tag,
-  Tooltip,
-} from 'antd';
+import { App, Button, DatePicker, Dropdown, Empty, Input, Modal, Select } from 'antd';
 import dayjs from 'dayjs';
 
 import { LoadingState } from '@/components/states/LoadingState';
-import type { EndCondition, LifecycleEvent, RecurrenceSpec } from '@/domain/long-task';
-import type { TaskPriority } from '@/domain/types';
-import { addDays, parseISODate, toISODate, type ISODate } from '@/lib/period';
+import type { LongTask, LongTaskLifecycleStatus } from '@/domain/long-task';
 import {
-  addLifecycleEvent,
-  createLongTask,
-  listOccurrences,
-  move,
-  queryLongTaskAggregates,
-  reopenWithRuleVersion,
-  replaceRule,
-  setArchived,
-  softDelete,
-  updateLongTaskInfoById,
-  writeException,
-  type LongTaskAggregate,
-  type ResolvedOccurrence,
-} from '@/services/long-tasks/service';
+  creationDateOf,
+  isLongTaskLifecycleStatus,
+  resolveLongTaskLifecycle,
+} from '@/domain/long-task-lifecycle';
+import type { TaskPriority } from '@/domain/types';
+import { InlineEditableText } from '@/features/schedule/InlineEditableText';
+import { EventActionsMenu } from '@/features/tasks/EventActionsMenu';
+import type { ISODate } from '@/lib/period';
+import {
+  createLifecycleLongTask,
+  listLifecycleLongTasks,
+  updateLifecycleLongTask,
+} from '@/services/long-tasks/lifecycle';
+import { softDelete } from '@/services/long-tasks/service';
+
+const STATUSS: readonly LongTaskLifecycleStatus[] = ['research', 'active', 'ended'];
+
+const STATUS_LABEL: Record<LongTaskLifecycleStatus, string> = {
+  research: '预研',
+  active: '启用',
+  ended: '结束',
+};
+
+const STATUS_HINT: Record<LongTaskLifecycleStatus, string> = {
+  research: '已记录，尚未正式推进',
+  active: '正持续推进',
+  ended: '生命周期已结束',
+};
 
 const PRIORITY_OPTIONS: readonly { value: TaskPriority; label: string }[] = [
   { value: 'urgent', label: 'L1 高' },
@@ -46,885 +42,674 @@ const PRIORITY_OPTIONS: readonly { value: TaskPriority; label: string }[] = [
   { value: 'low', label: 'L3 低' },
 ];
 
-const WEEKDAY_LABELS = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] as const;
-
-type LongTaskStatus = 'active' | 'paused' | 'ended';
-
-const STATUS_TAG: Record<LongTaskStatus, { color: string; label: string }> = {
-  active: { color: 'green', label: '启用中' },
-  paused: { color: 'gold', label: '已暂停' },
-  ended: { color: 'default', label: '已结束' },
+const PRIORITY_LABEL: Record<TaskPriority, string> = {
+  urgent: 'L1 高',
+  high: 'L1 高',
+  medium: 'L2 中',
+  low: 'L3 低',
 };
 
-/** 由生命周期事件推导当前状态（created 不算转换）。 */
-export function statusOf(events: readonly LifecycleEvent[]): LongTaskStatus {
-  let status: LongTaskStatus = 'active';
-  for (const event of events) {
-    if (event.type === 'paused') status = 'paused';
-    else if (event.type === 'resumed' || event.type === 'reopened') status = 'active';
-    else if (event.type === 'ended') status = 'ended';
-  }
-  return status;
+type DateEditKind = 'created' | 'end' | 'ended-date';
+
+interface DateEditState {
+  kind: DateEditKind;
+  task: LongTask;
+  initialDate: ISODate;
 }
 
-/** 规则的人话描述。 */
-export function describeSpec(spec: RecurrenceSpec): string {
-  if (spec.kind === 'daily') return '每天';
-  if (spec.kind === 'weekly') {
-    const names = [...spec.weekdays]
-      .sort((left, right) => left - right)
-      .map((day) => WEEKDAY_LABELS[day - 1] ?? '')
-      .filter(Boolean);
-    return `每周 ${names.join('、')}`;
-  }
-  if (spec.monthDays.includes(-1)) return '每月最后一天';
-  return `每月 ${spec.monthDays.join('、')} 日`;
+function errorText(error: unknown, fallback: string): string {
+  return error instanceof Error && error.message ? error.message : fallback;
 }
 
-export function describeEnd(end: EndCondition): string {
-  if (end.type === 'never') return '不设结束';
-  if (end.type === 'until') return `到 ${end.until} 为止`;
-  return `共 ${end.count} 次`;
+function LifecycleStatusLabel({ status }: { status: LongTaskLifecycleStatus }) {
+  return (
+    <span className={`lifecycle-status lifecycle-status--${status}`} data-status={status}>
+      {STATUS_LABEL[status]}
+    </span>
+  );
 }
 
-function plusDays(date: ISODate, amount: number): ISODate {
-  return toISODate(addDays(parseISODate(date), amount));
-}
-
-/** 未来 5 次：由服务层展开，页面只负责渲染。 */
-function useUpcoming(taskId: string, refreshKey: string, today: ISODate) {
-  const [items, setItems] = useState<ResolvedOccurrence[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    setItems(null);
-    setError(null);
-    listOccurrences(taskId, today, plusDays(today, 180))
-      .then((result) => {
-        if (!cancelled) setItems(result.slice(0, 5));
-      })
-      .catch((reason: unknown) => {
-        if (!cancelled) {
-          setError(reason instanceof Error ? reason.message : '读取未来安排失败。');
-          setItems([]);
-        }
-      });
-    return () => {
-      cancelled = true;
+function initialDraft(task: LongTask | null, today: ISODate): LongTaskFormDraft {
+  if (!task) {
+    return {
+      title: '',
+      description: '',
+      note: '',
+      priority: 'medium',
+      lifecycle: 'research',
+      createdDate: today,
+      endedAt: null,
     };
-  }, [taskId, refreshKey, today]);
-
-  return { items, error };
-}
-
-interface SpecFieldsProps {
-  kind: 'daily' | 'weekly' | 'monthly';
-  weekdays: number[];
-  monthDay: number;
-  lastDayOfMonth: boolean;
-  onChange: (patch: {
-    kind?: 'daily' | 'weekly' | 'monthly';
-    weekdays?: number[];
-    monthDay?: number;
-    lastDayOfMonth?: boolean;
-  }) => void;
-}
-
-function SpecFields({ kind, weekdays, monthDay, lastDayOfMonth, onChange }: SpecFieldsProps) {
-  return (
-    <div className="spec-fields">
-      <Segmented
-        block
-        value={kind}
-        options={[
-          { value: 'daily', label: '每天' },
-          { value: 'weekly', label: '每周' },
-          { value: 'monthly', label: '每月' },
-        ]}
-        onChange={(value) => onChange({ kind: value as SpecFieldsProps['kind'] })}
-        aria-label="重复方式"
-      />
-      {kind === 'weekly' ? (
-        <Checkbox.Group
-          value={weekdays}
-          onChange={(values) => onChange({ weekdays: values.map((value) => Number(value)) })}
-          aria-label="选择星期"
-          className="spec-fields__weekdays"
-          options={WEEKDAY_LABELS.map((label, index) => ({ label, value: index + 1 }))}
-        />
-      ) : null}
-      {kind === 'monthly' ? (
-        <Space wrap>
-          <Select
-            value={lastDayOfMonth ? -1 : monthDay}
-            style={{ width: 132 }}
-            aria-label="每月日期"
-            options={[
-              ...Array.from({ length: 31 }, (_, index) => ({
-                value: index + 1,
-                label: `${index + 1} 日`,
-              })),
-              { value: -1, label: '最后一天' },
-            ]}
-            onChange={(value) => onChange({ monthDay: value, lastDayOfMonth: value === -1 })}
-          />
-          <span className="list-hint">2 月等月份会自动收敛到月末</span>
-        </Space>
-      ) : null}
-    </div>
-  );
-}
-
-function buildSpec(
-  kind: 'daily' | 'weekly' | 'monthly',
-  weekdays: number[],
-  monthDay: number,
-): RecurrenceSpec {
-  if (kind === 'daily') return { kind: 'daily' };
-  if (kind === 'weekly') return { kind: 'weekly', weekdays: [...weekdays].sort((a, b) => a - b) };
-  return { kind: 'monthly', monthDays: [monthDay] };
-}
-
-/** 新建长期任务 / 调整规则共用的表单。 */
-interface LongTaskFormProps {
-  open: boolean;
-  mode: 'create' | 'rule';
-  initial?: {
-    title: string;
-    description?: string;
-    note?: string;
-    priority: TaskPriority;
-    spec: RecurrenceSpec;
-    startDate: ISODate;
-    endCondition: EndCondition;
+  }
+  const resolved = resolveLongTaskLifecycle(task);
+  return {
+    title: task.title,
+    description: task.description,
+    note: task.note,
+    priority: task.priority,
+    lifecycle: resolved.status,
+    createdDate: resolved.createdOn ?? today,
+    endedAt: resolved.status === 'ended' ? (resolved.endedAt ?? today) : null,
   };
-  today: ISODate;
-  onClose: () => void;
-  onSubmit: (values: {
-    title: string;
-    description: string;
-    note: string;
-    priority: TaskPriority;
-    startDate: ISODate;
-    spec: RecurrenceSpec;
-    endCondition: EndCondition;
-    effectiveFrom?: ISODate;
-  }) => Promise<void>;
 }
 
-function LongTaskFormModal({ open, mode, initial, today, onClose, onSubmit }: LongTaskFormProps) {
-  const [title, setTitle] = useState(initial?.title ?? '');
-  const [description, setDescription] = useState(initial?.description ?? '');
-  const [note, setNote] = useState(initial?.note ?? '');
-  const [priority, setPriority] = useState<TaskPriority>(initial?.priority ?? 'medium');
-  const [startDate, setStartDate] = useState<ISODate>(initial?.startDate ?? today);
-  const [kind, setKind] = useState<'daily' | 'weekly' | 'monthly'>(initial?.spec.kind ?? 'daily');
-  const [weekdays, setWeekdays] = useState<number[]>(
-    initial?.spec.kind === 'weekly' ? [...initial.spec.weekdays] : [1, 3, 5],
-  );
-  const [monthDay, setMonthDay] = useState<number>(
-    initial?.spec.kind === 'monthly' ? (initial.spec.monthDays[0] ?? 1) : 1,
-  );
-  const [endKind, setEndKind] = useState<EndCondition['type']>(
-    initial?.endCondition.type ?? 'never',
-  );
-  const [until, setUntil] = useState<ISODate>(today);
-  const [count, setCount] = useState<number>(10);
-  const [saving, setSaving] = useState(false);
-  const { message } = App.useApp();
-
-  useEffect(() => {
-    if (!open) return;
-    setTitle(initial?.title ?? '');
-    setDescription(initial?.description ?? '');
-    setNote(initial?.note ?? '');
-    setPriority(initial?.priority ?? 'medium');
-    setStartDate(initial?.startDate ?? today);
-    setKind(initial?.spec.kind ?? 'daily');
-    setWeekdays(initial?.spec.kind === 'weekly' ? [...initial.spec.weekdays] : [1, 3, 5]);
-    setMonthDay(initial?.spec.kind === 'monthly' ? (initial.spec.monthDays[0] ?? 1) : 1);
-    setEndKind(initial?.endCondition.type ?? 'never');
-    setUntil(today);
-    setCount(10);
-  }, [open, initial, today]);
-
-  const monthDays = useMemo(() => [monthDay], [monthDay]);
-
-  async function submit() {
-    const nextTitle = title.trim();
-    if (nextTitle.length === 0) {
-      message.warning('请填写标题。');
-      return;
-    }
-    if (kind === 'weekly' && weekdays.length === 0) {
-      message.warning('每周重复至少要选一天。');
-      return;
-    }
-    const spec: RecurrenceSpec =
-      kind === 'monthly' ? { kind: 'monthly', monthDays } : buildSpec(kind, weekdays, monthDay);
-    const endCondition: EndCondition =
-      endKind === 'until'
-        ? { type: 'until', until }
-        : endKind === 'count'
-          ? { type: 'count', count }
-          : { type: 'never' };
-
-    setSaving(true);
-    try {
-      await onSubmit({
-        title: nextTitle,
-        description,
-        note,
-        priority,
-        startDate,
-        spec,
-        endCondition,
-      });
-      onClose();
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存失败。');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Modal
-      open={open}
-      title={mode === 'create' ? '新建长期任务' : '调整重复规则'}
-      okText="保存"
-      cancelText="取消"
-      confirmLoading={saving}
-      onOk={() => void submit()}
-      onCancel={onClose}
-      destroyOnHidden
-      width={560}
-    >
-      <Form layout="vertical">
-        {mode === 'create' ? (
-          <>
-            <Form.Item label="标题" required>
-              <Input
-                value={title}
-                aria-label="长期任务标题"
-                maxLength={120}
-                placeholder="例如：每周整理会议纪要"
-                onChange={(event) => setTitle(event.target.value)}
-              />
-            </Form.Item>
-            <Form.Item label="任务详情">
-              <Input.TextArea
-                value={description}
-                aria-label="长期任务详情"
-                autoSize={{ maxRows: 10 }}
-                rows={4}
-                style={{ resize: 'vertical' }}
-                maxLength={500}
-                placeholder="这条长期任务要做什么"
-                onChange={(event) => setDescription(event.target.value)}
-              />
-            </Form.Item>
-            <Form.Item label="备注">
-              <Input
-                value={note}
-                aria-label="长期任务备注"
-                maxLength={200}
-                placeholder="可选"
-                onChange={(event) => setNote(event.target.value)}
-              />
-            </Form.Item>
-            <Space size="middle" wrap>
-              <Form.Item label="优先级">
-                <Select
-                  value={priority}
-                  style={{ width: 120 }}
-                  aria-label="长期任务优先级"
-                  options={PRIORITY_OPTIONS.map((item) => ({ ...item }))}
-                  onChange={(value) => setPriority(value)}
-                />
-              </Form.Item>
-              <Form.Item label="首次计划日">
-                <DatePicker
-                  value={dayjs(startDate)}
-                  aria-label="首次计划日"
-                  onChange={(value) => setStartDate(value ? value.format('YYYY-MM-DD') : today)}
-                />
-              </Form.Item>
-            </Space>
-          </>
-        ) : (
-          <p className="list-hint">保存后立即覆盖当前规则并生效，历史安排也按新规则重新展开。</p>
-        )}
-
-        <Form.Item label="重复方式">
-          <SpecFields
-            kind={kind}
-            weekdays={weekdays}
-            monthDay={monthDay}
-            lastDayOfMonth={monthDay === -1}
-            onChange={(patch) => {
-              if (patch.kind) setKind(patch.kind);
-              if (patch.weekdays) setWeekdays(patch.weekdays);
-              if (patch.monthDay !== undefined) setMonthDay(patch.monthDay);
-            }}
-          />
-        </Form.Item>
-
-        {mode === 'create' ? (
-          <>
-            <Form.Item label="结束条件">
-              <Select
-                value={endKind}
-                aria-label="结束条件"
-                options={[
-                  { value: 'never', label: '一直重复' },
-                  { value: 'until', label: '到某天为止' },
-                  { value: 'count', label: '总共执行 N 次' },
-                ]}
-                onChange={(value) => setEndKind(value)}
-              />
-            </Form.Item>
-            {endKind === 'until' ? (
-              <DatePicker
-                value={dayjs(until)}
-                aria-label="结束日期"
-                onChange={(value) => setUntil(value ? value.format('YYYY-MM-DD') : today)}
-              />
-            ) : null}
-            {endKind === 'count' ? (
-              <InputNumber
-                min={1}
-                max={2000}
-                value={count}
-                aria-label="执行次数"
-                onChange={(value) => setCount(value ?? 1)}
-              />
-            ) : null}
-          </>
-        ) : null}
-      </Form>
-    </Modal>
-  );
+interface LongTaskFormDraft {
+  title: string;
+  description: string;
+  note: string;
+  priority: TaskPriority;
+  lifecycle: LongTaskLifecycleStatus;
+  createdDate: ISODate;
+  endedAt: ISODate | null;
 }
 
-/** 编辑长期任务的基本信息（标题/描述/备注/优先级），不触碰规则与历史。 */
-function LongTaskInfoModal({
-  open,
-  aggregate,
-  onClose,
-}: {
+interface LongTaskFormModalProps {
   open: boolean;
-  aggregate: LongTaskAggregate | null;
+  /** null 表示新建；否则编辑该记录（自动填充全部字段）。 */
+  task: LongTask | null;
+  today: ISODate;
   onClose: () => void;
-}) {
+}
+
+/** 新建/编辑共用的居中完整表单，统一标题、描述、状态、日期等字段。 */
+function LongTaskFormModal({ open, task, today, onClose }: LongTaskFormModalProps) {
   const { message } = App.useApp();
-  const task = aggregate?.task;
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [note, setNote] = useState('');
-  const [priority, setPriority] = useState<TaskPriority>('medium');
-  const [saving, setSaving] = useState(false);
+  const [draft, setDraft] = useState<LongTaskFormDraft>(() => initialDraft(task, today));
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (!open || !task) return;
-    setTitle(task.title);
-    setDescription(task.description);
-    setNote(task.note);
-    setPriority(task.priority);
-  }, [open, task]);
+    if (open) {
+      setDraft(initialDraft(task, today));
+      setSubmitting(false);
+    }
+    // 只在该记录初次打开/切换记录时回填，避免保存过程中的刷新覆盖用户正在输入的内容。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, task?.id]);
+
+  function update<K extends keyof LongTaskFormDraft>(key: K, value: LongTaskFormDraft[K]) {
+    setDraft((current) => ({ ...current, [key]: value }));
+  }
+
+  function changeLifecycle(next: LongTaskLifecycleStatus) {
+    setDraft((current) => {
+      if (next === 'ended') {
+        // 结束默认记当天；已经处于结束时保留选定的实际结束日期。
+        return {
+          ...current,
+          lifecycle: next,
+          endedAt: current.lifecycle === 'ended' ? current.endedAt : today,
+        };
+      }
+      return { ...current, lifecycle: next, endedAt: null };
+    });
+  }
 
   async function submit() {
-    if (!task) return;
-    const next = title.trim();
-    if (next.length === 0) {
-      message.warning('标题不能为空。');
+    if (submitting) return;
+    const title = draft.title.trim();
+    if (!title) {
+      message.error('请输入项目名称。');
       return;
     }
-    setSaving(true);
+    if (draft.lifecycle === 'ended' && !draft.endedAt) {
+      message.error('请选择结束日期。');
+      return;
+    }
+    setSubmitting(true);
     try {
-      await updateLongTaskInfoById(task.id, {
-        expectedUpdatedAt: task.updatedAt,
-        patch: { title: next, description, note, priority },
-      });
-      message.success('已保存。');
+      if (task) {
+        await updateLifecycleLongTask(
+          task.id,
+          {
+            title,
+            description: draft.description,
+            note: draft.note,
+            priority: draft.priority,
+            lifecycle: draft.lifecycle,
+            createdDate: draft.createdDate,
+            endedAt: draft.lifecycle === 'ended' ? draft.endedAt : null,
+          },
+          task.updatedAt,
+        );
+        message.success('项目已保存');
+      } else {
+        await createLifecycleLongTask({
+          title,
+          description: draft.description,
+          note: draft.note,
+          priority: draft.priority,
+          lifecycle: draft.lifecycle,
+          createdDate: draft.createdDate,
+          endedAt: draft.lifecycle === 'ended' ? draft.endedAt : null,
+        });
+        message.success('项目已创建');
+      }
       onClose();
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存失败，请重试。');
+      message.error(errorText(error, '保存失败，请重试。'));
     } finally {
-      setSaving(false);
+      setSubmitting(false);
     }
   }
+
+  const editing = task !== null;
+  const future = (current: dayjs.Dayjs): boolean => current.isAfter(dayjs(), 'day');
 
   return (
     <Modal
       open={open}
-      title="编辑长期任务"
+      title={editing ? '编辑项目' : '新建项目'}
+      width={560}
+      centered
       okText="保存"
       cancelText="取消"
-      confirmLoading={saving}
+      confirmLoading={submitting}
+      maskClosable={!submitting}
+      closable={!submitting}
+      keyboard={!submitting}
       onOk={() => void submit()}
-      onCancel={onClose}
+      onCancel={() => {
+        if (!submitting) onClose();
+      }}
       destroyOnHidden
     >
-      <Form layout="vertical">
-        <Form.Item label="标题">
+      <div className="lifecycle-form">
+        <div className="lifecycle-form__field">
+          <label htmlFor="lifecycle-form-title">标题</label>
           <Input
-            value={title}
-            aria-label="长期任务标题"
-            maxLength={80}
-            onChange={(event) => setTitle(event.target.value)}
+            id="lifecycle-form-title"
+            value={draft.title}
+            placeholder="例如：个人知识库迁移"
+            maxLength={120}
+            showCount
+            autoFocus
+            disabled={submitting}
+            onChange={(event) => update('title', event.target.value)}
           />
-        </Form.Item>
-        <Form.Item label="描述">
+        </div>
+        <div className="lifecycle-form__field">
+          <label htmlFor="lifecycle-form-description">描述</label>
           <Input.TextArea
-            value={description}
-            aria-label="长期任务描述"
-            rows={2}
-            maxLength={500}
-            onChange={(event) => setDescription(event.target.value)}
+            id="lifecycle-form-description"
+            value={draft.description}
+            placeholder="补充目标、范围或背景"
+            rows={4}
+            maxLength={2000}
+            showCount
+            disabled={submitting}
+            onChange={(event) => update('description', event.target.value)}
           />
-        </Form.Item>
-        <Form.Item label="备注">
-          <Input
-            value={note}
-            aria-label="长期任务备注"
-            maxLength={500}
-            onChange={(event) => setNote(event.target.value)}
-          />
-        </Form.Item>
-        <Form.Item label="优先级">
-          <Select
-            value={priority}
-            aria-label="长期任务优先级"
-            options={[...PRIORITY_OPTIONS]}
-            onChange={(value: TaskPriority) => setPriority(value)}
-          />
-        </Form.Item>
-      </Form>
+        </div>
+        <div className="lifecycle-form__grid">
+          <div className="lifecycle-form__field">
+            <label htmlFor="lifecycle-form-status">状态</label>
+            <Select<LongTaskLifecycleStatus>
+              id="lifecycle-form-status"
+              value={draft.lifecycle}
+              disabled={submitting}
+              options={STATUSS.map((value) => ({
+                value,
+                label: `${STATUS_LABEL[value]} · ${STATUS_HINT[value]}`,
+              }))}
+              onChange={changeLifecycle}
+            />
+          </div>
+          <div className="lifecycle-form__field">
+            <label htmlFor="lifecycle-form-priority">优先级</label>
+            <Select<TaskPriority>
+              id="lifecycle-form-priority"
+              value={draft.priority}
+              disabled={submitting}
+              options={PRIORITY_OPTIONS.map((item) => ({ value: item.value, label: item.label }))}
+              onChange={(value) => update('priority', value)}
+            />
+          </div>
+        </div>
+        <div className="lifecycle-form__grid">
+          <div className="lifecycle-form__field">
+            <label htmlFor="lifecycle-form-created">创建日期</label>
+            <DatePicker
+              id="lifecycle-form-created"
+              value={dayjs(draft.createdDate)}
+              format="YYYY-MM-DD"
+              allowClear={false}
+              disabledDate={future}
+              style={{ width: '100%' }}
+              onChange={(value) => {
+                if (value) update('createdDate', value.format('YYYY-MM-DD') as ISODate);
+              }}
+            />
+          </div>
+          <div className="lifecycle-form__field">
+            <label htmlFor="lifecycle-form-ended">结束日期</label>
+            <DatePicker
+              id="lifecycle-form-ended"
+              value={draft.endedAt ? dayjs(draft.endedAt) : null}
+              format="YYYY-MM-DD"
+              placeholder="结束后记录"
+              allowClear={false}
+              disabled={draft.lifecycle !== 'ended'}
+              disabledDate={future}
+              style={{ width: '100%' }}
+              onChange={(value) => {
+                if (value) update('endedAt', value.format('YYYY-MM-DD') as ISODate);
+              }}
+            />
+          </div>
+        </div>
+        <p className="lifecycle-form__hint">
+          新建默认「预研」；切到「结束」默认记当天，可选过去日期；重新启用或回到预研会清空结束日期。
+        </p>
+      </div>
     </Modal>
   );
 }
 
-/** 单张长期任务卡：规则、未来 5 次、生命周期与规则调整入口。 */
-function LongTaskCard({
-  aggregate,
-  today,
-  onAdjust,
-  onOnce,
-  onEdit,
-}: {
-  aggregate: LongTaskAggregate;
-  today: ISODate;
-  onAdjust: (aggregate: LongTaskAggregate) => void;
-  onOnce: (aggregate: LongTaskAggregate, occurrence: ResolvedOccurrence) => void;
-  onEdit: (aggregate: LongTaskAggregate) => void;
-}) {
-  const { message } = App.useApp();
-  const task = aggregate.task;
-  const status = statusOf(task.events);
-  const latestVersion = aggregate.versions[aggregate.versions.length - 1];
-  const upcoming = useUpcoming(task.id, task.updatedAt, today);
-  const [busy, setBusy] = useState(false);
+interface LongTaskDateModalProps {
+  open: boolean;
+  title: string;
+  hint: string;
+  fieldLabel: string;
+  initialDate: ISODate;
+  confirmLoading: boolean;
+  onCancel: () => void;
+  onConfirm: (date: ISODate) => void;
+}
 
-  const run = useCallback(
-    async (action: () => Promise<unknown>, fallback: string) => {
-      setBusy(true);
-      try {
-        await action();
-      } catch (error) {
-        message.error(error instanceof Error ? error.message : fallback);
-      } finally {
-        setBusy(false);
-      }
-    },
-    [message],
-  );
-
-  const lifecycle = (type: 'paused' | 'resumed' | 'ended') =>
-    run(
-      () =>
-        addLifecycleEvent(task.id, {
-          type,
-          date: today,
-          expectedUpdatedAt: task.updatedAt,
-          note: '界面操作',
-        }),
-      '操作失败。',
-    );
-
-  const menuItems = [
-    { key: 'edit', label: '编辑信息' },
-    { key: 'adjust', label: '调整规则' },
-    { key: 'pause', label: '暂停（今天起）', disabled: status !== 'active' },
-    { key: 'resume', label: '恢复（今天起）', disabled: status !== 'paused' },
-    { key: 'end', label: '结束（今天起）', disabled: status === 'ended' },
-    { key: 'reopen', label: '重新启用', disabled: status !== 'ended' },
-    { type: 'divider' as const },
-    { key: 'archive', label: '归档' },
-    { key: 'delete', label: '移入回收站' },
-  ];
+/** 轻量日期选择：不承载其他字段，取消绝不改动原记录。 */
+function LongTaskDateModal({
+  open,
+  title,
+  hint,
+  fieldLabel,
+  initialDate,
+  confirmLoading,
+  onCancel,
+  onConfirm,
+}: LongTaskDateModalProps) {
+  const [date, setDate] = useState<ISODate>(initialDate);
+  useEffect(() => {
+    if (open) setDate(initialDate);
+  }, [open, initialDate]);
 
   return (
-    <article className="long-card" aria-label={`长期任务 ${task.title}`}>
-      <header className="long-card__head">
-        <span className="long-card__title">{task.title}</span>
-        <Tag color={STATUS_TAG[status].color} bordered={false}>
-          {STATUS_TAG[status].label}
-        </Tag>
-        <span className="long-card__spacer" />
-        <Button
-          size="small"
-          type="text"
-          aria-label="上移"
-          title="上移"
-          disabled={busy}
-          onClick={() =>
-            void run(
-              () => move(task.id, 'up', { expectedUpdatedAt: task.updatedAt }),
-              '调整顺序失败。',
-            )
-          }
-        >
-          ↑
-        </Button>
-        <Button
-          size="small"
-          type="text"
-          aria-label="下移"
-          title="下移"
-          disabled={busy}
-          onClick={() =>
-            void run(
-              () => move(task.id, 'down', { expectedUpdatedAt: task.updatedAt }),
-              '调整顺序失败。',
-            )
-          }
-        >
-          ↓
-        </Button>
-        <Dropdown
-          trigger={['click']}
-          menu={{
-            items: menuItems,
-            onClick: ({ key }) => {
-              if (key === 'edit') onEdit(aggregate);
-              else if (key === 'adjust') onAdjust(aggregate);
-              else if (key === 'pause') void lifecycle('paused');
-              else if (key === 'resume') void lifecycle('resumed');
-              else if (key === 'end') void lifecycle('ended');
-              else if (key === 'reopen') {
-                void run(
-                  () =>
-                    reopenWithRuleVersion(task.id, {
-                      date: today,
-                      spec: latestVersion?.spec ?? { kind: 'daily' },
-                      effectiveFrom: today,
-                      expectedUpdatedAt: task.updatedAt,
-                      changeNote: '界面重新启用',
-                    }),
-                  '重新启用失败。',
-                );
-              } else if (key === 'archive') {
-                void run(
-                  () => setArchived(task.id, { archived: true, expectedUpdatedAt: task.updatedAt }),
-                  '归档失败。',
-                );
-              } else if (key === 'delete') {
-                void run(
-                  () => softDelete(task.id, { expectedUpdatedAt: task.updatedAt }),
-                  '移入回收站失败。',
-                );
-              }
-            },
+    <Modal
+      open={open}
+      title={title}
+      width={420}
+      centered
+      okText="确认"
+      cancelText="取消"
+      confirmLoading={confirmLoading}
+      maskClosable={!confirmLoading}
+      closable={!confirmLoading}
+      keyboard={!confirmLoading}
+      onOk={() => onConfirm(date)}
+      onCancel={() => {
+        if (!confirmLoading) onCancel();
+      }}
+      destroyOnHidden
+    >
+      <div className="completion-date-modal">
+        <p>{hint}</p>
+        <label htmlFor="lifecycle-date-input">{fieldLabel}</label>
+        <DatePicker
+          id="lifecycle-date-input"
+          aria-label={fieldLabel}
+          value={dayjs(date)}
+          format="YYYY-MM-DD"
+          allowClear={false}
+          disabledDate={(current) => current.isAfter(dayjs(), 'day')}
+          style={{ width: '100%' }}
+          onChange={(value) => {
+            if (value) setDate(value.format('YYYY-MM-DD') as ISODate);
           }}
-        >
-          <Button type="text" size="small" aria-label="更多操作" disabled={busy}>
-            ⋯
-          </Button>
-        </Dropdown>
-      </header>
-
-      <p className="long-card__rule">
-        {describeSpec(latestVersion?.spec ?? { kind: 'daily' })} · {describeEnd(task.endCondition)}{' '}
-        · 从 {task.startDate}
-        {task.endDate ? ` 到 ${task.endDate}` : ''}
-      </p>
-
-      {task.description ? <p className="long-card__detail">{task.description}</p> : null}
-      {task.note ? <p className="long-card__note">备注：{task.note}</p> : null}
-
-      <div className="long-card__upcoming">
-        <span className="long-card__label">未来 5 次</span>
-        {upcoming.items === null ? <span className="list-hint">读取中…</span> : null}
-        {upcoming.error ? <span className="long-card__error">{upcoming.error}</span> : null}
-        {upcoming.items !== null && upcoming.items.length === 0 && !upcoming.error ? (
-          <span className="list-hint">没有后续安排</span>
-        ) : null}
-        <div className="occurrence-list">
-          {(upcoming.items ?? []).map((occurrence) => (
-            <Tooltip key={occurrence.date} title="只改这一次（不影响规则）">
-              <button
-                type="button"
-                className="occurrence-chip"
-                onClick={() => onOnce(aggregate, occurrence)}
-              >
-                {occurrence.date.slice(5)}
-                {occurrence.overridden ? ' *' : ''}
-              </button>
-            </Tooltip>
-          ))}
-        </div>
+        />
+        <p className="completion-date-modal__hint">可选过去日期，不能选择未来日期。</p>
       </div>
-    </article>
+    </Modal>
   );
 }
 
 export interface LongTasksPanelProps {
   today: ISODate;
-  /**
-   * panel：作为双栏页面的一栏使用（保留标题与说明）。
-   * page：作为独立页面主体使用（标题由页面提供，这里只留操作区，避免重复标题）。
-   */
   variant?: 'panel' | 'page';
 }
 
 /**
- * 长期任务规则卡列表。
+ * V2.6 长期任务（项目）面板：三态生命周期 + 轻量筛选 + 行内快速编辑。
  *
- * 在「长期任务」页（variant='page'）里整页展示；组件内部的状态、服务调用、
- * 规则与单次例外的写入方式与原来完全一致，页面分离不改变任何业务逻辑。
+ * 新记录不再创建／展示重复规则、未来安排或单次例外，旧记录中的这些字段和表
+ * 仍原样保留（只读兼容）；生命周期与日期均写入独立的可选普通属性，不升级数据库版本。
  */
-export function LongTasksPanel({ today, variant = 'panel' }: LongTasksPanelProps) {
-  const { message, modal } = App.useApp();
-  const page = useLiveQuery(
-    () =>
-      queryLongTaskAggregates(
-        { deleted: 'active', archived: 'active' },
-        { key: 'updatedAt', direction: 'desc' },
-        { page: 1, pageSize: 50 },
-      ),
-    [],
-    undefined,
+export function LongTasksPanel({ today }: LongTasksPanelProps) {
+  const { message } = App.useApp();
+  const tasks = useLiveQuery(() => listLifecycleLongTasks(), []);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [dateEdit, setDateEdit] = useState<DateEditState | null>(null);
+  const [dateSaving, setDateSaving] = useState(false);
+  const [busyTaskId, setBusyTaskId] = useState<string | null>(null);
+
+  const decorated = useMemo(
+    () => (tasks ?? []).map((task) => ({ task, lifecycle: resolveLongTaskLifecycle(task) })),
+    [tasks],
   );
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [editTarget, setEditTarget] = useState<LongTaskAggregate | null>(null);
-  const [adjustTarget, setAdjustTarget] = useState<LongTaskAggregate | null>(null);
-  const [onceTarget, setOnceTarget] = useState<{
-    aggregate: LongTaskAggregate;
-    occurrence: ResolvedOccurrence;
-  } | null>(null);
-  const [onceTitle, setOnceTitle] = useState('');
-  const [onceSkip, setOnceSkip] = useState(false);
-
-  const items = page?.items ?? [];
-
-  function openOnce(aggregate: LongTaskAggregate, occurrence: ResolvedOccurrence) {
-    setOnceTitle(occurrence.title);
-    setOnceSkip(false);
-    setOnceTarget({ aggregate, occurrence });
-  }
-
-  async function submitCreate(values: {
-    title: string;
-    description: string;
-    note: string;
-    priority: TaskPriority;
-    startDate: ISODate;
-    spec: RecurrenceSpec;
-    endCondition: EndCondition;
-  }) {
-    await createLongTask({
-      title: values.title,
-      description: values.description,
-      note: values.note,
-      priority: values.priority,
-      startDate: values.startDate,
-      spec: values.spec,
-      endCondition: values.endCondition,
+  const visible = useMemo(() => {
+    const rank: Record<LongTaskLifecycleStatus, number> = { active: 0, research: 1, ended: 2 };
+    return decorated.sort((left, right) => {
+      const byStatus = rank[left.lifecycle.status] - rank[right.lifecycle.status];
+      if (byStatus !== 0) return byStatus;
+      const byUpdated = right.task.updatedAt.localeCompare(left.task.updatedAt);
+      if (byUpdated !== 0) return byUpdated;
+      return left.task.id.localeCompare(right.task.id);
     });
-    message.success('长期任务已创建。');
-  }
+  }, [decorated]);
 
-  async function submitRule(values: {
-    title: string;
-    description: string;
-    note: string;
-    priority: TaskPriority;
-    startDate: ISODate;
-    spec: RecurrenceSpec;
-    endCondition: EndCondition;
-  }) {
-    if (!adjustTarget) return;
-    await replaceRule(adjustTarget.task.id, {
-      spec: values.spec,
-      changeNote: '界面覆盖规则',
-      expectedUpdatedAt: adjustTarget.task.updatedAt,
-    });
-    message.success('规则已覆盖并立即生效。');
-  }
+  const quickSave = useCallback(
+    async (
+      task: LongTask,
+      patch: Parameters<typeof updateLifecycleLongTask>[1],
+      success: string,
+    ) => {
+      if (busyTaskId !== null) return;
+      setBusyTaskId(task.id);
+      try {
+        await updateLifecycleLongTask(task.id, patch, task.updatedAt);
+        message.success(success);
+      } catch (error) {
+        message.error(errorText(error, '保存失败，请重试。'));
+      } finally {
+        setBusyTaskId(null);
+      }
+    },
+    [busyTaskId, message],
+  );
 
-  async function submitOnce() {
-    if (!onceTarget) return;
-    const { aggregate, occurrence } = onceTarget;
-    if (!onceSkip && onceTitle.trim().length === 0) {
-      message.warning('请填写新的标题，或选择跳过这一次。');
+  const changeStatus = (
+    task: LongTask,
+    currentStatus: LongTaskLifecycleStatus,
+    next: LongTaskLifecycleStatus,
+  ) => {
+    if (next === currentStatus || busyTaskId !== null) return;
+    if (next === 'ended') {
+      setDateEdit({ kind: 'end', task, initialDate: today });
       return;
     }
+    void quickSave(task, { lifecycle: next }, `已切换为${STATUS_LABEL[next]}`);
+  };
+
+  const openCreatedDate = (task: LongTask) => {
+    setDateEdit({
+      kind: 'created',
+      task,
+      initialDate: creationDateOf(task.createdAt) ?? today,
+    });
+  };
+
+  const openEndedDate = (task: LongTask) => {
+    setDateEdit({
+      kind: 'ended-date',
+      task,
+      initialDate: resolveLongTaskLifecycle(task).endedAt ?? today,
+    });
+  };
+
+  async function confirmDate(date: ISODate) {
+    const editing = dateEdit;
+    if (!editing || dateSaving) return;
+    setDateSaving(true);
     try {
-      if (onceSkip) {
-        await writeException(aggregate.task.id, {
-          occurrenceDate: occurrence.date,
-          changeKind: 'initial',
-          state: { mode: 'skip' },
-          reason: '界面跳过这一次',
-          expectedUpdatedAt: aggregate.task.updatedAt,
-        });
+      if (editing.kind === 'created') {
+        await updateLifecycleLongTask(
+          editing.task.id,
+          { createdDate: date },
+          editing.task.updatedAt,
+        );
+        message.success('创建日期已保存');
+      } else if (editing.kind === 'end') {
+        await updateLifecycleLongTask(
+          editing.task.id,
+          { lifecycle: 'ended', endedAt: date },
+          editing.task.updatedAt,
+        );
+        message.success('已结束该项目');
       } else {
-        await writeException(aggregate.task.id, {
-          occurrenceDate: occurrence.date,
-          changeKind: 'initial',
-          state: {
-            mode: 'override',
-            patch: { title: onceTitle.trim() },
-          },
-          reason: '界面只改这一次',
-          expectedUpdatedAt: aggregate.task.updatedAt,
-        });
+        await updateLifecycleLongTask(editing.task.id, { endedAt: date }, editing.task.updatedAt);
+        message.success('结束日期已保存');
       }
-      message.success('这一次的安排已更新，规则未变。');
-      setOnceTarget(null);
+      setDateEdit(null);
     } catch (error) {
-      message.error(error instanceof Error ? error.message : '保存失败。');
+      message.error(errorText(error, '保存失败，请重试。'));
+    } finally {
+      setDateSaving(false);
     }
   }
 
+  const editingTask = editingTaskId
+    ? ((tasks ?? []).find((task) => task.id === editingTaskId) ?? null)
+    : null;
+
+  const dateModalMeta =
+    dateEdit === null
+      ? null
+      : dateEdit.kind === 'created'
+        ? {
+            title: '修改创建日期',
+            hint: '请选择该项目的创建日期。',
+            fieldLabel: '创建日期',
+            success: '创建日期已保存',
+          }
+        : dateEdit.kind === 'end'
+          ? {
+              title: '确认结束项目',
+              hint: '请选择该项目实际结束的日期。',
+              fieldLabel: '结束日期',
+              success: '已结束该项目',
+            }
+          : {
+              title: '修改结束日期',
+              hint: '请选择该项目实际结束的日期。',
+              fieldLabel: '结束日期',
+              success: '结束日期已保存',
+            };
+
   return (
-    <div className="long-panel">
-      {variant === 'page' ? (
-        <div className="long-panel__toolbar">
-          <Button type="primary" onClick={() => setCreateOpen(true)} aria-label="新建长期任务">
-            新建
-          </Button>
-        </div>
-      ) : (
-        <header className="long-panel__head">
-          <div>
-            <h2 className="long-panel__title">长期任务</h2>
-            <p className="list-hint">只显示规则；具体某天的事按规则自动展开。</p>
-          </div>
-          <Button type="primary" onClick={() => setCreateOpen(true)} aria-label="新建长期任务">
-            新建
-          </Button>
-        </header>
-      )}
+    <div className={`lifecycle-panel${tasks === undefined ? ' is-loading' : ''}`}>
+      <div className="lifecycle-toolbar">
+        <Button type="primary" onClick={() => setCreateOpen(true)}>
+          新建项目
+        </Button>
+      </div>
 
-      {page === undefined ? (
-        <LoadingState tip="正在读取长期任务…" />
-      ) : items.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有长期任务，先建一条周期规则">
-          <Button type="primary" onClick={() => setCreateOpen(true)}>
-            创建第一条
-          </Button>
-        </Empty>
+      {tasks === undefined ? (
+        <LoadingState tip="正在读取项目…" />
+      ) : visible.length === 0 ? (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description="还没有项目，从一条预研想法开始吧。"
+        />
       ) : (
-        <div className="long-list">
-          {items.map((aggregate) => (
-            <LongTaskCard
-              key={aggregate.task.id}
-              aggregate={aggregate}
-              today={today}
-              onAdjust={setAdjustTarget}
-              onOnce={openOnce}
-              onEdit={setEditTarget}
-            />
-          ))}
-        </div>
-      )}
+        <section className="lifecycle-list" aria-label="项目列表">
+          {visible.map(({ task, lifecycle }) => {
+            const createdOn = lifecycle.createdOn;
+            const busy = busyTaskId === task.id || dateSaving;
+            return (
+              <article
+                key={task.id}
+                className={`lifecycle-card lifecycle-card--${lifecycle.status}`}
+                aria-label={`项目 ${task.title}`}
+                data-project-id={task.id}
+                data-lifecycle={lifecycle.status}
+                data-legacy-lifecycle={lifecycle.legacy ? 'true' : undefined}
+              >
+                <div className="lifecycle-card__main">
+                  <div className="lifecycle-card__heading">
+                    <InlineEditableText
+                      value={task.title}
+                      ariaLabel="项目标题"
+                      className="lifecycle-card__title"
+                      disabled={busy}
+                      onSave={(next) => {
+                        const title = next.trim();
+                        if (!title || title === task.title) return;
+                        return quickSave(task, { title }, '项目标题已保存');
+                      }}
+                    />
+                    <div className="lifecycle-card__status-actions">
+                      <Dropdown
+                        trigger={['click']}
+                        disabled={busy}
+                        menu={{
+                          items: STATUSS.map((value) => ({
+                            key: value,
+                            label: (
+                              <span className="lifecycle-status-option">
+                                <LifecycleStatusLabel status={value} />
+                                <span>{STATUS_HINT[value]}</span>
+                              </span>
+                            ),
+                          })),
+                          onClick: ({ key }) =>
+                            changeStatus(task, lifecycle.status, key as LongTaskLifecycleStatus),
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="task-pill-btn lifecycle-card__status-btn"
+                          aria-label="项目状态"
+                          title="轻量修改状态"
+                          disabled={busy}
+                        >
+                          <LifecycleStatusLabel status={lifecycle.status} />
+                        </button>
+                      </Dropdown>
+                      <EventActionsMenu
+                        title={task.title}
+                        disabled={busy}
+                        onEdit={() => setEditingTaskId(task.id)}
+                        onDelete={() => softDelete(task.id, { expectedUpdatedAt: task.updatedAt })}
+                        onDeleted={() => {
+                          if (editingTaskId === task.id) setEditingTaskId(null);
+                        }}
+                      />
+                    </div>
+                  </div>
 
-      <LongTaskInfoModal
-        open={editTarget !== null}
-        aggregate={editTarget}
-        onClose={() => setEditTarget(null)}
-      />
+                  <div className="lifecycle-card__description">
+                    <InlineEditableText
+                      value={task.description}
+                      ariaLabel="项目描述"
+                      className="lifecycle-card__description-text"
+                      placeholder="添加描述…"
+                      allowNewline
+                      allowExpand
+                      disabled={busy}
+                      onSave={(next) => {
+                        if (next === task.description) return;
+                        return quickSave(task, { description: next }, '项目描述已保存');
+                      }}
+                    />
+                  </div>
+
+                  <div className="lifecycle-card__meta">
+                    <Dropdown
+                      trigger={['click']}
+                      disabled={busy}
+                      menu={{
+                        items: PRIORITY_OPTIONS.map((item) => ({
+                          key: item.value,
+                          label: item.label,
+                        })),
+                        onClick: ({ key }) => {
+                          const priority = key as TaskPriority;
+                          if (priority !== task.priority) {
+                            void quickSave(task, { priority }, '优先级已保存');
+                          }
+                        },
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="task-pill-btn lifecycle-card__priority"
+                        aria-label="项目优先级"
+                        disabled={busy}
+                      >
+                        {PRIORITY_LABEL[task.priority]}
+                      </button>
+                    </Dropdown>
+                    <button
+                      type="button"
+                      className="lifecycle-date-btn"
+                      aria-label="修改创建日期"
+                      title="点击修改创建日期"
+                      disabled={busy}
+                      onClick={() => openCreatedDate(task)}
+                    >
+                      <span>创建</span>
+                      <strong>{createdOn ?? '未记录'}</strong>
+                    </button>
+                    {lifecycle.status === 'ended' ? (
+                      <button
+                        type="button"
+                        className="lifecycle-date-btn"
+                        aria-label="修改结束日期"
+                        title="点击修改结束日期"
+                        disabled={busy}
+                        onClick={() => openEndedDate(task)}
+                      >
+                        <span>结束</span>
+                        <strong>{lifecycle.endedAt ?? '未记录'}</strong>
+                      </button>
+                    ) : (
+                      <span className="lifecycle-date-btn is-static">
+                        <span>结束</span>
+                        <strong>未结束</strong>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
 
       <LongTaskFormModal
         open={createOpen}
-        mode="create"
+        task={null}
         today={today}
         onClose={() => setCreateOpen(false)}
-        onSubmit={submitCreate}
       />
+      {editingTask ? (
+        <LongTaskFormModal
+          open
+          task={editingTask}
+          today={today}
+          onClose={() => setEditingTaskId(null)}
+        />
+      ) : null}
 
-      <LongTaskFormModal
-        open={adjustTarget !== null}
-        mode="rule"
-        today={today}
-        initial={
-          adjustTarget
-            ? {
-                title: adjustTarget.task.title,
-                description: adjustTarget.task.description,
-                note: adjustTarget.task.note,
-                priority: adjustTarget.task.priority,
-                spec: adjustTarget.versions[adjustTarget.versions.length - 1]?.spec ?? {
-                  kind: 'daily',
-                },
-                startDate:
-                  adjustTarget.versions[adjustTarget.versions.length - 1]?.effectiveFrom ??
-                  adjustTarget.task.startDate,
-                endCondition: adjustTarget.task.endCondition,
-              }
-            : undefined
-        }
-        onClose={() => setAdjustTarget(null)}
-        onSubmit={submitRule}
+      <LongTaskDateModal
+        open={dateEdit !== null}
+        title={dateModalMeta?.title ?? ''}
+        hint={dateModalMeta?.hint ?? ''}
+        fieldLabel={dateModalMeta?.fieldLabel ?? ''}
+        initialDate={dateEdit?.initialDate ?? today}
+        confirmLoading={dateSaving}
+        onCancel={() => {
+          if (!dateSaving) setDateEdit(null);
+        }}
+        onConfirm={(date) => void confirmDate(date)}
       />
-
-      <Modal
-        open={onceTarget !== null}
-        title={`只改这一次：${onceTarget?.occurrence.date ?? ''}`}
-        okText="保存这一次"
-        cancelText="取消"
-        onOk={() => void submitOnce()}
-        onCancel={() => setOnceTarget(null)}
-        destroyOnHidden
-      >
-        <p className="list-hint">只影响这一天，之后的安排仍按原规则生成。</p>
-        <Form layout="vertical">
-          <Form.Item label="这一次的标题">
-            <Input
-              value={onceTitle}
-              aria-label="这一次的标题"
-              disabled={onceSkip}
-              onChange={(event) => setOnceTitle(event.target.value)}
-            />
-          </Form.Item>
-          <Checkbox
-            checked={onceSkip}
-            onChange={(event) => setOnceSkip(event.target.checked)}
-            aria-label="跳过这一次"
-          >
-            跳过这一次（仍然计入总次数）
-          </Checkbox>
-        </Form>
-      </Modal>
-
-      <Button
-        type="text"
-        className="long-panel__hint"
-        onClick={() =>
-          modal.info({
-            title: '长期任务与普通任务的区别',
-            content:
-              '普通任务有一次具体的日期，出现在左栏；长期任务是重复规则，只在这里维护，按规则自动展开到每一天。',
-            okText: '知道了',
-          })
-        }
-      >
-        两者有什么区别？
-      </Button>
     </div>
   );
+}
+
+/** 面板筛选也供测试与其它视图复用，保证编辑器能识别历史的全部三态。 */
+export function normalizeLifecycleStatus(task: LongTask): LongTaskLifecycleStatus {
+  return isLongTaskLifecycleStatus(task.lifecycle)
+    ? task.lifecycle
+    : resolveLongTaskLifecycle(task).status;
 }

@@ -19,12 +19,18 @@ beforeEach(async () => {
 
 async function renderSchedule() {
   const result = renderWithProviders(<SchedulePage />, { route: '/' });
-  // 周条先出现，按天分组要等 IndexedDB 查询返回后才渲染；列表连续铺开，不止 7 天。
+  // 周条先出现，按天分组要等 IndexedDB 查询返回后才渲染；今天即使没有任务也始终保留。
   await screen.findByRole('navigation', { name: '选择日期' });
   await waitFor(() => {
-    expect(document.querySelectorAll('.day-group').length).toBeGreaterThan(30);
+    expect(document.querySelectorAll('.day-group').length).toBeGreaterThan(0);
   });
   return result;
+}
+
+function visibleDates(): string[] {
+  return [...document.querySelectorAll<HTMLElement>('.day-group')].flatMap((group) =>
+    group.dataset.date ? [group.dataset.date] : [],
+  );
 }
 
 function todaysGroup(): HTMLElement {
@@ -42,7 +48,7 @@ describe('日程页', () => {
     expect(within(strip).getByRole('button', { name: /（今天）/ })).toBeInTheDocument();
   });
 
-  it('任务按表格列展示标题、详情、优先级、状态、截止时间与备注', async () => {
+  it('任务按表格列展示标题、详情、优先级、状态与截止时间；V3 不再展示备注', async () => {
     await createTask({
       title: 'EA电路设计',
       description: '结构分析，表达式计算',
@@ -53,9 +59,10 @@ describe('日程页', () => {
     });
     await renderSchedule();
 
-    for (const label of ['标题', '详情', '优先级', '状态', '截止时间', '备注']) {
+    for (const label of ['标题', '详情', '优先级', '状态', '截止时间']) {
       expect(screen.getAllByText(label).length).toBeGreaterThan(0);
     }
+    expect(screen.queryByText('备注')).not.toBeInTheDocument();
     expect(screen.queryByText('标签')).not.toBeInTheDocument();
 
     const row = await within(todaysGroup()).findByLabelText('任务 EA电路设计');
@@ -63,13 +70,121 @@ describe('日程页', () => {
     expect(within(row).getByText('待办')).toBeInTheDocument();
     expect(within(row).getByText('结构分析，表达式计算')).toBeInTheDocument();
     expect(within(row).getByText('EA电路设计')).toBeInTheDocument();
-    expect(within(row).getByDisplayValue('较为复杂')).toBeInTheDocument();
+    expect(within(row).queryByDisplayValue('较为复杂')).not.toBeInTheDocument();
+    expect(within(row).queryByText('较为复杂')).not.toBeInTheDocument();
     expect(within(row).getByDisplayValue(TODAY)).toBeInTheDocument();
   });
 
-  it('日程列表连续铺开，不止一周', async () => {
+  it('空日期默认隐藏，只保留今天和有任务的日期；顶部周条仍为七天', async () => {
+    const withTask = shift(TODAY, 2);
+    const earlierTask = shift(TODAY, -2);
+    await createTask({ title: '后天的任务', planDate: withTask });
+    await createTask({ title: '前天的任务', planDate: earlierTask });
     await renderSchedule();
-    expect(document.querySelectorAll('.day-group').length).toBeGreaterThan(30);
+
+    expect(visibleDates()).toEqual([earlierTask, TODAY, withTask]);
+    expect(
+      within(todaysGroup()).getByPlaceholderText('+ 添加一件事，回车保存'),
+    ).toBeInTheDocument();
+    const strip = screen.getByRole('navigation', { name: '选择日期' });
+    expect(within(strip).getAllByRole('button')).toHaveLength(7);
+  });
+
+  it('点击空日期才显示，切回今天后再次隐藏；重新选择后可直接新增任务', async () => {
+    const user = userEvent.setup();
+    await renderSchedule();
+    const strip = screen.getByRole('navigation', { name: '选择日期' });
+    const emptyChip = within(strip)
+      .getAllByRole('button')
+      .find((button) => !button.getAttribute('aria-label')?.includes('（今天）'));
+    if (!emptyChip) throw new Error('周条里没有非今天的日期');
+    const emptyDate = emptyChip.getAttribute('aria-label')?.slice(0, 10) ?? '';
+
+    expect(document.querySelector(`[data-date="${emptyDate}"]`)).not.toBeInTheDocument();
+    await user.click(emptyChip);
+    await waitFor(() => {
+      expect(document.querySelector(`[data-date="${emptyDate}"]`)).toBeInTheDocument();
+    });
+    expect(visibleDates()).toContain(emptyDate);
+    expect(within(strip).getAllByRole('button')).toHaveLength(7);
+
+    await user.click(within(strip).getByRole('button', { name: /（今天）/ }));
+    await waitFor(() => {
+      expect(document.querySelector(`[data-date="${emptyDate}"]`)).not.toBeInTheDocument();
+    });
+    const emptyChipAgain = within(strip)
+      .getAllByRole('button')
+      .find((button) => button.getAttribute('aria-label')?.startsWith(emptyDate));
+    if (!emptyChipAgain) throw new Error('再次选择时空日期不在周条里');
+    await user.click(emptyChipAgain);
+
+    await waitFor(() => {
+      expect(document.querySelector(`[data-date="${emptyDate}"]`)).toBeInTheDocument();
+    });
+    const reopened = document.querySelector<HTMLElement>(`[data-date="${emptyDate}"]`);
+    if (!reopened) throw new Error('选中的空日期分组未显示');
+    await user.type(
+      within(reopened).getByPlaceholderText('+ 添加一件事，回车保存'),
+      '空日期新任务{Enter}',
+    );
+    expect(await within(reopened).findByLabelText('任务 空日期新任务')).toBeInTheDocument();
+    expect(reopened.querySelectorAll('.task-row')).toHaveLength(1);
+
+    const todayChip = within(strip).getByRole('button', { name: /（今天）/ });
+    await user.click(todayChip);
+    await waitFor(() => {
+      expect(
+        within(strip)
+          .getByRole('button', { name: /（今天）/ })
+          .getAttribute('aria-pressed'),
+      ).toBe('true');
+    });
+    // 已有任务的日期不再属于空日期，切回今天后仍应继续显示。
+    expect(visibleDates()).toEqual(expect.arrayContaining([TODAY, emptyDate]));
+    expect(visibleDates()).toHaveLength(2);
+  });
+
+  it('上一周、下一周、回到本周与月历仍可导航到空日期', async () => {
+    const user = userEvent.setup();
+    await renderSchedule();
+    const strip = screen.getByRole('navigation', { name: '选择日期' });
+    const before = within(strip)
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label')?.slice(0, 10));
+
+    await user.click(screen.getByRole('button', { name: '下一周' }));
+    await waitFor(() => {
+      const after = within(strip)
+        .getAllByRole('button')
+        .map((button) => button.getAttribute('aria-label')?.slice(0, 10));
+      expect(after[0]).not.toBe(before[0]);
+    });
+    expect(within(strip).getAllByRole('button')).toHaveLength(7);
+    // 「下一周」保留星期几并前进七天，新选中的空日期会立即出现。
+    expect(document.querySelector(`[data-date="${shift(TODAY, 7)}"]`)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '回到本周' }));
+    await waitFor(() => {
+      expect(
+        within(strip).getAllByRole('button')[0]?.getAttribute('aria-label')?.slice(0, 10),
+      ).toBe(before[0]);
+    });
+
+    await user.click(screen.getByRole('button', { name: '展开月历' }));
+    const calendar = screen.getByRole('group', { name: '月历' });
+    const cells = [...calendar.querySelectorAll<HTMLButtonElement>('.month-calendar__cell')];
+    expect(cells).toHaveLength(42);
+    const target = cells.find(
+      (cell) =>
+        cell.getAttribute('aria-label')?.startsWith('选择 ') &&
+        !cell.getAttribute('aria-label')?.includes('（今天）'),
+    );
+    if (!target) throw new Error('月历里没有可选日期');
+    const targetDate = target.getAttribute('aria-label')?.slice(3, 13) ?? '';
+    await user.click(target);
+    await waitFor(() => {
+      expect(document.querySelector(`[data-date="${targetDate}"]`)).toBeInTheDocument();
+    });
   });
 
   it('逾期任务把当天日期与任务行标成红色', async () => {

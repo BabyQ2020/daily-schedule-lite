@@ -41,6 +41,25 @@ if (typeof window !== 'undefined') {
   window.scrollTo = (() => {}) as unknown as typeof window.scrollTo;
   window.HTMLElement.prototype.scrollIntoView = function scrollIntoView(): void {};
 
+  // React Router 的 data router 在发起导航时会把 jsdom 的 AbortSignal 传给 Node 的 Request，
+  // 两者不是同一个类，undici 会抛 "Expected signal to be an instance of AbortSignal"。
+  // 测试不经过真实网络、也不需要导航取消，这里复制 init 后去掉 signal 再交给原生 Request。
+  const NativeRequest = globalThis.Request;
+  if (NativeRequest) {
+    class JsdomCompatibleRequest extends NativeRequest {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        if (init && init.signal !== undefined) {
+          const cleanInit = { ...init };
+          delete cleanInit.signal;
+          super(input, cleanInit);
+        } else {
+          super(input, init);
+        }
+      }
+    }
+    globalThis.Request = JsdomCompatibleRequest as unknown as typeof Request;
+  }
+
   // jsdom 的 getComputedStyle 不支持伪元素参数，rc-table 会传它来测量滚动条，直接忽略该参数。
   const nativeGetComputedStyle = window.getComputedStyle.bind(window);
   window.getComputedStyle = ((element: Element) =>

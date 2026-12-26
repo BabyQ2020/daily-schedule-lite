@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 
 import { useLiveQuery } from 'dexie-react-hooks';
 
+import { QuickScrollButtons } from '@/components/QuickScrollButtons';
 import { ScheduleBoard } from '@/features/schedule/ScheduleBoard';
 import type { ISODate } from '@/lib/period';
 import { DEFAULT_WEEK_START, toISODate } from '@/lib/period';
@@ -27,7 +28,7 @@ export function SchedulePage() {
         <div>
           <h1 className="schedule-head__title">每日日程</h1>
           <p className="schedule-head__sub">
-            按天安排要做的事；每天 / 每周 / 每月重复的任务，请在左侧「长期任务」中维护。
+            按天安排要做的事；长期推进的事情，请在左侧「项目」中维护。
           </p>
         </div>
       </header>
@@ -43,6 +44,7 @@ export function SchedulePage() {
           />
         </section>
       </div>
+      <QuickScrollButtons containerRef={leftRef} />
     </div>
   );
 }

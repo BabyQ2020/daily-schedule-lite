@@ -5,6 +5,9 @@ import type { TaskPriority } from './types';
 /** 长期任务生命周期状态（由 events 推导，不单独存字段）。 */
 export type LongTaskState = 'active' | 'paused' | 'ended';
 
+/** V2.6 长期任务生命周期（独立存储，不再由重复规则事件推导）。 */
+export type LongTaskLifecycleStatus = 'research' | 'active' | 'ended';
+
 /** 重复类型：每天 / 每周多选星期 / 每月指定日期。 */
 export type RecurrenceKind = 'daily' | 'weekly' | 'monthly';
 
@@ -138,4 +141,11 @@ export interface LongTask {
   sortOrder?: number;
   createdAt: string;
   updatedAt: string;
+  /**
+   * V2.6 生命周期。旧记录没有该字段，读取时按历史事件映射，不批量改写数据。
+   * 新建记录固定显式写入三态之一，且不再创建重复规则版本。
+   */
+  lifecycle?: LongTaskLifecycleStatus;
+  /** 实际结束日期（本地日历日）；仅结束状态可有值，旧记录缺失时按未记录处理。 */
+  endedAt?: ISODate | null;
 }

@@ -1,4 +1,5 @@
 import type { Id } from '@/domain/types';
+import { isLongTaskLifecycleStatus } from '@/domain/long-task-lifecycle';
 import { db, describeDatabaseError, type WorkbenchDatabase } from '@/db/db';
 import { nowISOString, todayISO } from '@/lib/clock';
 import { aggregateIssues, type AggregateIssue } from '@/services/long-tasks/guards';
@@ -46,6 +47,9 @@ export async function diagnoseLongTasks(
 
   const entries: LongTaskDiagnosisEntry[] = [];
   for (const task of tasks) {
+    // V2.6 生命周期记录不再使用重复规则引擎，也不应因为没有规则版本被判为损坏。
+    // 仍保留对旧记录（无 lifecycle 字段）的只读一致性诊断。
+    if (isLongTaskLifecycleStatus(task.lifecycle)) continue;
     const issues = aggregateIssues({
       task,
       versions: versionsByTask.get(task.id) ?? [],

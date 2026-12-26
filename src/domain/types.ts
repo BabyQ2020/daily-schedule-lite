@@ -20,7 +20,7 @@ export type ReportKind = 'day' | 'week' | 'month';
 
 export type TagKind = 'task' | 'project' | 'log' | 'general';
 
-export type ThemePreference = 'light' | 'system';
+export type ThemePreference = 'light' | 'dark' | 'system';
 
 export const TASK_STATUSES: readonly TaskStatus[] = ['todo', 'doing', 'done', 'cancelled'];
 
@@ -46,13 +46,21 @@ export interface Task {
   title: string;
   description: string;
   projectId: Id | null;
+  /**
+   * V2.3：可选的「所属项目」长期任务关联，只保存 longTasks 的 id。
+   * 缺失或 null 都表示未关联；历史任务由仓储读取时归一化为 null。
+   */
+  longTaskId?: Id | null;
   status: TaskStatus;
   priority: TaskPriority;
   /** 计划执行日（本地日历串），用于每日工作台与完成率口径。 */
   planDate: ISODate | null;
   /** 截止日（本地日历串），逾期判定唯一依据。 */
   dueDate: ISODate | null;
-  /** 完成时间（ISO 字符串），与 status=done 同时成立才算完成。 */
+  /**
+   * 实际完成日期（V2.4：本地日历 YYYY-MM-DD）；历史记录可能是完整 ISO 时间戳，
+   * 读取时通过 completionDateOf 统一取本地日历日期。缺失或 null 表示未记录。
+   */
   completedAt: string | null;
   /** 父任务：P0 仅落库，不提供 UI（P1 子任务）。 */
   parentId: Id | null;
@@ -197,6 +205,8 @@ export interface AppSettings {
   backupReminderDays: number;
   /** 报告模板（阶段 F 使用）。 */
   reportTemplates: Record<ReportKind, string>;
+  /** V3 左侧业务导航顺序（仅保存业务页 key；设置不参与排序）。 */
+  navOrder?: string[];
 }
 
 export interface SettingRecord {

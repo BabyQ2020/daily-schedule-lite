@@ -76,5 +76,6 @@ export const RISK_STATUS_LABELS: Record<RiskStatus, Badge> = {
 
 export const THEME_LABELS: Record<ThemePreference, string> = {
   light: '浅色',
-  system: '跟随系统',
+  dark: '深色',
+  system: '跟随系统（旧版兼容）',
 };

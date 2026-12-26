@@ -118,6 +118,8 @@ const EXPECTED_INDEXES: Record<string, string[]> = {
     '[taskId+occurrenceDate]',
     '&[taskId+occurrenceDate+revision]',
   ].sort(),
+  notes: ['category', 'isPinned', 'sortOrder', 'updatedAt', 'deletedAt'].sort(),
+  legacyArchive: ['kind', 'archivedAt'].sort(),
 };
 
 const EXPECTED_PRIMARY_KEYS: Record<string, string> = {
@@ -132,6 +134,8 @@ const EXPECTED_PRIMARY_KEYS: Record<string, string> = {
   longTasks: 'id',
   longTaskRuleVersions: 'id',
   longTaskExceptions: 'id',
+  notes: 'id',
+  legacyArchive: 'id',
 };
 
 function makeTask(id: string, overrides: Record<string, unknown> = {}) {
@@ -159,15 +163,15 @@ function makeTask(id: string, overrides: Record<string, unknown> = {}) {
  * C1 / C3 / C4：11 张表的名称、索引、主键
  * ------------------------------------------------------------------ */
 
-describe('Schema v2：11 张表结构', () => {
-  it('C1 表名、主键与索引与冻结设计 v1.3 完全一致', async () => {
+describe('Schema v3：13 张表结构（V2 的 11 张保留 + V3 新增 2 张）', () => {
+  it('C1 表名、主键与索引符合 V3 设计', async () => {
     const database = createDatabase(nextName());
     opened.push(database);
     await database.open();
 
     const storeNames = database.tables.map((table) => table.name).sort();
     expect(storeNames).toEqual(Object.keys(EXPECTED_INDEXES).sort());
-    expect(storeNames).toHaveLength(11);
+    expect(storeNames).toHaveLength(13);
 
     for (const [store, expected] of Object.entries(EXPECTED_INDEXES)) {
       const schema = await readSchema(database, store);
@@ -237,10 +241,10 @@ describe('Schema v2：11 张表结构', () => {
     expect(exceptions.index('[taskId+occurrenceDate]').unique).toBe(false);
   });
 
-  it('版本常量：DB_VERSION=2、SCHEMA_VERSION=2、库名不变', () => {
-    expect(DB_VERSION).toBe(2);
+  it('版本常量：DB_VERSION=3、SCHEMA_VERSION=2、V3 使用独立库名', () => {
+    expect(DB_VERSION).toBe(3);
     expect(SCHEMA_VERSION).toBe(2);
-    expect(DB_NAME).toBe('daily-schedule-lite');
+    expect(DB_NAME).toBe('work-lite-v3');
     expect(V2_STORES.tasks).toContain('deletedAt');
   });
 });
@@ -408,7 +412,7 @@ describe('Schema v2：数据库隔离', () => {
    */
   const LEGACY_DB_NAME = ['personal', 'workbench'].join('-');
 
-  it('只使用测试库与 daily-schedule-lite，从不连接旧库', async () => {
+  it('只使用测试库与 V3 独立库，从不连接旧库', async () => {
     const name = nextName();
     const database = createDatabase(name);
     opened.push(database);

@@ -96,6 +96,14 @@ export interface LongTaskFilter {
   startTo?: ISODate;
 }
 
+/** V2.3：每日任务「所属项目」下拉与卡片展示所需的轻量读取模型。 */
+export interface LongTaskOption {
+  id: Id;
+  title: string;
+  archivedAt: string | null;
+  deletedAt: string | null;
+}
+
 /** ISO 日期/时间字符串比较：两者都是定长文本，可直接按字典序比较。 */
 function compareIsoText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -449,6 +457,27 @@ export async function getLongTaskAggregates(
       .filter((task): task is LongTask => task !== undefined);
     const aggregates = await assembleMany(ordered, database);
     return aggregates;
+  });
+}
+
+/**
+ * 读取全部长期任务的最小投影，供每日任务的所属项目下拉与名称解析使用。
+ *
+ * 包含归档与已软删除项，由调用方决定是否可选 / 如何展示；不读取规则版本和例外。
+ */
+export async function listLongTaskOptions(
+  database: WorkbenchDatabase = db,
+): Promise<LongTaskOption[]> {
+  return database.transaction('r', database.longTasks, async () => {
+    const rows = (await database.longTasks.toArray()).map(normalizeLongTask);
+    return rows
+      .map((task) => ({
+        id: task.id,
+        title: task.title,
+        archivedAt: task.archivedAt,
+        deletedAt: task.deletedAt,
+      }))
+      .sort((a, b) => a.title.localeCompare(b.title, 'zh-CN') || compareId(a.id, b.id));
   });
 }
 
@@ -1433,7 +1462,12 @@ export async function purgeLongTask(
 ): Promise<{ task: number; versions: number; exceptions: number }> {
   return database.transaction(
     'rw',
-    [database.longTasks, database.longTaskRuleVersions, database.longTaskExceptions],
+    [
+      database.longTasks,
+      database.longTaskRuleVersions,
+      database.longTaskExceptions,
+      database.tasks,
+    ],
     async () => {
       const task = await database.longTasks.get(id);
       if (!task) {
@@ -1443,10 +1477,23 @@ export async function purgeLongTask(
 
       const versions = await database.longTaskRuleVersions.where('taskId').equals(id).count();
       const exceptions = await database.longTaskExceptions.where('taskId').equals(id).count();
+      const linkedTasks = (await database.tasks.toArray()).filter(
+        (dailyTask) => dailyTask.longTaskId === id,
+      );
 
       await database.longTaskRuleVersions.where('taskId').equals(id).delete();
       await database.longTaskExceptions.where('taskId').equals(id).delete();
       await database.longTasks.delete(id);
+      if (linkedTasks.length > 0) {
+        const now = context.now ?? nowISOString();
+        await database.tasks.bulkPut(
+          linkedTasks.map((dailyTask) => ({
+            ...dailyTask,
+            longTaskId: null,
+            updatedAt: nextUpdatedAt(dailyTask.updatedAt, now),
+          })),
+        );
+      }
 
       const remainingVersions = await database.longTaskRuleVersions
         .where('taskId')

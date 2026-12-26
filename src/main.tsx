@@ -1,13 +1,12 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { App as AntApp, ConfigProvider } from 'antd';
-import zhCN from 'antd/locale/zh_CN';
+import { App as AntApp } from 'antd';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 
 import { App } from '@/App';
-import { themeConfig } from '@/design/tokens';
+import { ThemeProvider } from '@/design/ThemeProvider';
 
 import '@/styles/global.css';
 
@@ -20,11 +19,11 @@ if (!container) {
 
 createRoot(container).render(
   <StrictMode>
-    <ConfigProvider locale={zhCN} theme={themeConfig}>
+    <ThemeProvider>
       <AntApp>
         <App />
       </AntApp>
-    </ConfigProvider>
+    </ThemeProvider>
   </StrictMode>,
 );
 

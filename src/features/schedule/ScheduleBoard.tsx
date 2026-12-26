@@ -1,39 +1,30 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { useLiveQuery } from 'dexie-react-hooks';
-import { App, Button, DatePicker, Dropdown, Input, Modal, Tag } from 'antd';
+import { App, Button, DatePicker, Dropdown, Input, Tag } from 'antd';
 import dayjs from 'dayjs';
 
 import { LoadingState } from '@/components/states/LoadingState';
 import type { Task, TaskPriority, TaskStatus } from '@/domain/types';
 import { addDays, parseISODate, toISODate, type ISODate } from '@/lib/period';
+import { completionDateOf } from '@/lib/completion-date';
 import { InlineEditableText } from '@/features/schedule/InlineEditableText';
+import { CompletionDateModal } from '@/features/tasks/CompletionDateModal';
+import { TaskActionsMenu } from '@/features/tasks/TaskActionsMenu';
+import { TaskFormDrawer } from '@/features/tasks/TaskFormDrawer';
+import { indexLongTaskOptions, resolveTaskProject } from '@/features/long-tasks/task-project';
+import type { TaskProjectDisplay } from '@/features/long-tasks/task-project';
 import {
-  createTask,
-  queryTasks,
-  setTaskStatus,
-  softDeleteTasks,
-  updateTask,
-} from '@/services/tasks/service';
-
-/** 优先级只显示 L1/L2/L3，用颜色区分高低；历史数据里的 high 与 urgent 同档。 */
-const PRIORITY_META: Record<TaskPriority, { label: string; color: string; bg: string }> = {
-  urgent: { label: 'L1', color: '#b42318', bg: '#fee4e2' },
-  high: { label: 'L1', color: '#b42318', bg: '#fee4e2' },
-  medium: { label: 'L2', color: '#b54708', bg: '#fef0c7' },
-  low: { label: 'L3', color: '#1d4ed8', bg: '#e8efff' },
-};
-
-/** 状态：待办 / 进行中 / 已完成 / 已取消，各自一色。 */
-const STATUS_META: Record<TaskStatus, { label: string; color: string; bg: string }> = {
-  todo: { label: '待办', color: '#475569', bg: '#f1f5f9' },
-  doing: { label: '进行中', color: '#1d4ed8', bg: '#e8efff' },
-  done: { label: '已完成', color: '#15803d', bg: '#e7f6ec' },
-  cancelled: { label: '已取消', color: '#94a3b8', bg: '#f8fafc' },
-};
-
-const PRIORITY_ORDER: readonly TaskPriority[] = ['urgent', 'medium', 'low'];
-const STATUS_ORDER: readonly TaskStatus[] = ['todo', 'doing', 'done', 'cancelled'];
+  PRIORITY_META,
+  PRIORITY_ORDER,
+  Pill,
+  STATUS_META,
+  STATUS_ORDER,
+  taskAlertOf,
+} from '@/features/schedule/task-meta';
+import { listLongTaskOptions } from '@/services/lookups';
+import type { LongTaskOption } from '@/services/lookups';
+import { createTask, queryTasks, updateTask } from '@/services/tasks/service';
 
 const WEEKDAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
 
@@ -62,39 +53,24 @@ function daysBetween(from: ISODate, to: ISODate): ISODate[] {
   return days;
 }
 
-function Pill({ label, color, bg }: { label: string; color: string; bg: string }) {
-  return (
-    <span className="task-pill" style={{ color, background: bg }}>
-      {label}
-    </span>
-  );
-}
-
-/** 任务提醒级别：已逾期（红） / 今天到期且未完成（黄）。 */
-type TaskAlert = 'overdue' | 'due-today' | null;
-
-function taskAlertOf(task: Task, today: ISODate): TaskAlert {
-  if (task.dueDate === null) return null;
-  if (task.status === 'done' || task.status === 'cancelled') return null;
-  if (task.dueDate < today) return 'overdue';
-  if (task.dueDate === today) return 'due-today';
-  return null;
-}
-
 /**
- * 一行任务：标题 / 详情 / 优先级 / 状态 / 截止时间 / 备注。
+ * 一行任务：标题 / 详情 / 优先级 / 状态 / 截止时间。备注已迁入 V3 笔记模块。
  * 文本类字段「失焦即保存」；保存失败会提示并保留输入。
  */
-function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISODate }) {
-  const { message, modal } = App.useApp();
-  const [note, setNote] = useState(task.note);
+function TaskRow({
+  task,
+  today,
+  project,
+  onEdit,
+}: {
+  task: Task;
+  today: ISODate;
+  project: TaskProjectDisplay | null;
+  onEdit: (id: string) => void;
+}) {
+  const { message } = App.useApp();
   const [saving, setSaving] = useState(false);
-  const [moveOpen, setMoveOpen] = useState(false);
-  const [moveDate, setMoveDate] = useState<string>(task.planDate ?? date);
-
-  useEffect(() => {
-    setNote(task.note);
-  }, [task.id, task.note]);
+  const [completionOpen, setCompletionOpen] = useState(false);
 
   const alert = taskAlertOf(task, today);
   const overdue = alert === 'overdue';
@@ -109,16 +85,6 @@ function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISOD
     } finally {
       setSaving(false);
     }
-  }
-
-  function confirmDelete() {
-    modal.confirm({
-      title: '移入回收站？',
-      content: '可在顶栏「回收站」里恢复。',
-      okText: '移入',
-      cancelText: '取消',
-      onOk: () => softDeleteTasks([task.id]),
-    });
   }
 
   return (
@@ -141,6 +107,14 @@ function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISOD
             return save({ title: trimmed });
           }}
         />
+        {project ? (
+          <span
+            className={`task-row__project${project.available ? '' : ' is-unavailable'}`}
+            title={project.title}
+          >
+            {project.text}
+          </span>
+        ) : null}
       </div>
 
       <div className="task-row__cell task-row__cell--detail">
@@ -183,7 +157,14 @@ function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISOD
               key: value,
               label: <Pill {...STATUS_META[value]} />,
             })),
-            onClick: ({ key }) => void setTaskStatus(task.id, key as TaskStatus),
+            onClick: ({ key }) => {
+              const nextStatus = key as TaskStatus;
+              if (nextStatus === 'done') {
+                setCompletionOpen(true);
+                return;
+              }
+              void save({ status: nextStatus, completedAt: null });
+            },
           }}
         >
           <button type="button" className="task-pill-btn" aria-label="状态">
@@ -205,73 +186,44 @@ function TaskRow({ task, date, today }: { task: Task; date: ISODate; today: ISOD
         />
       </div>
 
-      <div className="task-row__cell task-row__cell--note">
-        <Input
-          variant="borderless"
-          className="task-row__text"
-          placeholder="—"
-          value={note}
-          aria-label="任务备注"
-          onChange={(event) => setNote(event.target.value)}
-          onBlur={() => {
-            if (note !== task.note) void save({ note });
-          }}
-          onPressEnter={(event) => event.currentTarget.blur()}
-        />
-      </div>
-
       <div className="task-row__cell task-row__actions">
-        <Dropdown
-          trigger={['click']}
-          menu={{
-            items: [
-              { key: 'move', label: '改到其他日期' },
-              { type: 'divider' as const },
-              { key: 'delete', label: '移入回收站', danger: true },
-            ],
-            onClick: ({ key }) => {
-              if (key === 'move') {
-                setMoveDate(task.planDate ?? date);
-                setMoveOpen(true);
-                return;
-              }
-              confirmDelete();
-            },
-          }}
-        >
-          <Button type="text" size="small" aria-label="更多操作">
-            ⋯
-          </Button>
-        </Dropdown>
-      </div>
-
-      <Modal
-        title="改到其他日期"
-        open={moveOpen}
-        okText="移动"
-        cancelText="取消"
-        onCancel={() => setMoveOpen(false)}
-        onOk={() => {
-          setMoveOpen(false);
-          if (moveDate !== (task.planDate ?? date)) void save({ planDate: moveDate });
-        }}
-      >
-        <DatePicker
-          value={dayjs(moveDate)}
-          aria-label="新的计划日期"
-          allowClear={false}
-          style={{ width: '100%' }}
-          onChange={(value) => {
-            if (value) setMoveDate(value.format('YYYY-MM-DD'));
+        <TaskActionsMenu
+          task={task}
+          disabled={saving}
+          onEdit={() => onEdit(task.id)}
+          onDeleted={() => {
+            setCompletionOpen(false);
           }}
         />
-      </Modal>
+      </div>
+
+      <CompletionDateModal
+        open={completionOpen}
+        initialDate={completionDateOf(task.completedAt)}
+        onCancel={() => setCompletionOpen(false)}
+        onConfirm={(date) => {
+          setCompletionOpen(false);
+          void save({ status: 'done', completedAt: date });
+        }}
+      />
     </article>
   );
 }
 
 /** 每天一组：日期标题 + 任务行 + 原位快速新增（新任务落在当天最下方）。 */
-function DayGroup({ date, today, tasks }: { date: ISODate; today: ISODate; tasks: Task[] }) {
+function DayGroup({
+  date,
+  today,
+  tasks,
+  longTaskIndex,
+  onEdit,
+}: {
+  date: ISODate;
+  today: ISODate;
+  tasks: Task[];
+  longTaskIndex: ReadonlyMap<string, LongTaskOption> | null;
+  onEdit: (id: string) => void;
+}) {
   const [draft, setDraft] = useState('');
   const [adding, setAdding] = useState(false);
   const isToday = date === today;
@@ -323,7 +275,13 @@ function DayGroup({ date, today, tasks }: { date: ISODate; today: ISODate; tasks
       </header>
 
       {tasks.map((task) => (
-        <TaskRow key={task.id} task={task} date={date} today={today} />
+        <TaskRow
+          key={task.id}
+          task={task}
+          today={today}
+          project={resolveTaskProject(task.longTaskId, longTaskIndex)}
+          onEdit={onEdit}
+        />
       ))}
 
       <Input
@@ -398,12 +356,23 @@ export function ScheduleBoard({
     return map;
   }, [page]);
 
+  const longTaskOptions = useLiveQuery(() => listLongTaskOptions(), []);
+  const longTaskIndex = useMemo(() => indexLongTaskOptions(longTaskOptions), [longTaskOptions]);
+  const visibleDays = useMemo(
+    () =>
+      days.filter(
+        (date) => (grouped.get(date)?.length ?? 0) > 0 || date === today || date === selectedDate,
+      ),
+    [days, grouped, today, selectedDate],
+  );
+
   const weekDays = useMemo(() => {
     const base = startOfWeekDate(selectedDate, weekStart);
     return Array.from({ length: 7 }, (_, index) => addDaysIso(base, index));
   }, [selectedDate, weekStart]);
 
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
   const monthCells = useMemo(() => {
     const base = startOfWeekDate(`${selectedDate.slice(0, 7)}-01` as ISODate, weekStart);
     return Array.from({ length: 42 }, (_, index) => addDaysIso(base, index));
@@ -415,6 +384,8 @@ export function ScheduleBoard({
   const lastTopDay = useRef<ISODate | null>(null);
   const anchorScrollHeight = useRef<number | null>(null);
   const initialScrollDone = useRef(false);
+  const earlierEdgeReached = useRef(false);
+  const laterEdgeReached = useRef(false);
 
   const ensureRange = useCallback((date: ISODate) => {
     setRange((current) => {
@@ -489,11 +460,22 @@ export function ScheduleBoard({
       if (frame !== 0) return;
       frame = window.requestAnimationFrame(() => {
         frame = 0;
-        if (container.scrollTop < EDGE_THRESHOLD) extendEarlier();
-        if (
-          container.scrollTop + container.clientHeight >
-          container.scrollHeight - EDGE_THRESHOLD
-        ) {
+        // 空日期被折叠后，向上扩展的日期可能不产生任何新高度。若每次滚动事件都继续扩
+        // 展，会在贴边期间无限拉长范围并挤掉今天。每次进入边缘区域只扩展到下一页，
+        // 离开边缘后重新允许扩展（仍保留原本的连续滚动加载）。
+        const nearTop = container.scrollTop < EDGE_THRESHOLD;
+        if (!nearTop) {
+          earlierEdgeReached.current = false;
+        } else if (!earlierEdgeReached.current) {
+          earlierEdgeReached.current = true;
+          extendEarlier();
+        }
+        const nearBottom =
+          container.scrollTop + container.clientHeight > container.scrollHeight - EDGE_THRESHOLD;
+        if (!nearBottom) {
+          laterEdgeReached.current = false;
+        } else if (!laterEdgeReached.current) {
+          laterEdgeReached.current = true;
           extendLater();
         }
 
@@ -660,7 +642,6 @@ export function ScheduleBoard({
           <span>优先级</span>
           <span>状态</span>
           <span>截止时间</span>
-          <span>备注</span>
           <span />
         </div>
       </div>
@@ -669,11 +650,22 @@ export function ScheduleBoard({
         <LoadingState tip="正在读取本安排…" />
       ) : (
         <div className="day-list">
-          {days.map((date) => (
-            <DayGroup key={date} date={date} today={today} tasks={grouped.get(date) ?? []} />
+          {visibleDays.map((date) => (
+            <DayGroup
+              key={date}
+              date={date}
+              today={today}
+              tasks={grouped.get(date) ?? []}
+              longTaskIndex={longTaskIndex}
+              onEdit={setEditId}
+            />
           ))}
         </div>
       )}
+
+      {editId !== null ? (
+        <TaskFormDrawer open taskId={editId} presentation="modal" onClose={() => setEditId(null)} />
+      ) : null}
     </div>
   );
 }

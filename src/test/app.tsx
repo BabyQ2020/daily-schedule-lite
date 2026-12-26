@@ -4,8 +4,9 @@ import { render, type RenderResult } from '@testing-library/react';
 import dayjs from 'dayjs';
 import 'dayjs/locale/zh-cn';
 import type { ReactElement } from 'react';
-import { MemoryRouter } from 'react-router-dom';
+import { RouterProvider, createMemoryRouter } from 'react-router-dom';
 
+import { appRoutes } from '@/app/router';
 import { db } from '@/db/db';
 
 dayjs.locale('zh-cn');
@@ -16,10 +17,25 @@ export function renderWithProviders(
   options: { route?: string } = {},
 ): RenderResult {
   const { route = '/' } = options;
+  const router = createMemoryRouter([{ path: '*', element: ui }], {
+    initialEntries: [route],
+  });
   return render(
     <ConfigProvider locale={zhCN}>
       <AntApp>
-        <MemoryRouter initialEntries={[route]}>{ui}</MemoryRouter>
+        <RouterProvider router={router} />
+      </AntApp>
+    </ConfigProvider>,
+  );
+}
+
+/** 使用与应用相同的 data router 路由对象，便于验证导航拦截与整页切换。 */
+export function renderApp(route = '/'): RenderResult {
+  const router = createMemoryRouter(appRoutes, { initialEntries: [route] });
+  return render(
+    <ConfigProvider locale={zhCN}>
+      <AntApp>
+        <RouterProvider router={router} />
       </AntApp>
     </ConfigProvider>,
   );
@@ -39,6 +55,8 @@ export async function resetAppDatabase(): Promise<void> {
     db.longTasks,
     db.longTaskRuleVersions,
     db.longTaskExceptions,
+    db.notes,
+    db.legacyArchive,
   ];
   await db.transaction('rw', tables, async () => {
     for (const table of tables) {

@@ -65,12 +65,13 @@ export const DEFAULT_REPORT_TEMPLATES: Record<ReportKind, string> = {
 
 export const DEFAULT_SETTINGS: AppSettings = {
   weekStart: DEFAULT_WEEK_START,
-  theme: 'system',
+  theme: 'light',
   backupReminderDays: 7,
   reportTemplates: DEFAULT_REPORT_TEMPLATES,
+  navOrder: [],
 };
 
-function normalizeSettings(value: unknown): AppSettings {
+export function normalizeSettings(value: unknown): AppSettings {
   const source = (value ?? {}) as Partial<AppSettings>;
   const templateKeys: ReportKind[] = ['day', 'week', 'month'];
   const templates = { ...DEFAULT_REPORT_TEMPLATES };
@@ -90,9 +91,13 @@ function normalizeSettings(value: unknown): AppSettings {
       typeof source.weekStart === 'number' && isWeekStart(source.weekStart)
         ? source.weekStart
         : DEFAULT_SETTINGS.weekStart,
-    theme: source.theme === 'light' ? 'light' : 'system',
+    theme:
+      source.theme === 'dark' || source.theme === 'light' ? source.theme : DEFAULT_SETTINGS.theme,
     backupReminderDays,
     reportTemplates: templates,
+    navOrder: Array.isArray(source.navOrder)
+      ? source.navOrder.filter((item): item is string => typeof item === 'string')
+      : [],
   };
 }
 

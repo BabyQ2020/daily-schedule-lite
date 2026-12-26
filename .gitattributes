@@ -1,0 +1,3 @@
+# 离线构建产物保持 Vite 原样；压缩后的 JS 字符串字面量可能以空格结尾。
+# 发布差异检查不把生成文件中的这种空白当作手写源码的空白错误。
+Work_Lite_Offline/assets/*.js whitespace=-trailing-space

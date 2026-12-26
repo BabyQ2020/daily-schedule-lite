@@ -1,7 +1,8 @@
-﻿import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { WorkbenchDatabase } from '@/db/db';
 import { SCHEMA_VERSION } from '@/db/db';
+import { resolveLongTaskLifecycle } from '@/domain/long-task-lifecycle';
 import {
   appendLongTaskException,
   createLongTask,
@@ -25,6 +26,7 @@ import {
   inspectBackupText,
 } from '@/services/backup';
 import { loadSettings, saveSettings } from '@/services/settings';
+import { createLifecycleLongTask } from '@/services/long-tasks/lifecycle';
 import { checksumOf } from '@/lib/checksum';
 import { createTestDatabase, destroyTestDatabase } from '@/test/db';
 
@@ -395,5 +397,188 @@ describe('备份 v2（长期任务三表）', () => {
     };
 
     await expect(importBackupText(JSON.stringify(broken), target)).rejects.toThrow(/悬空引用/);
+  });
+});
+
+describe('V2.1 状态分类字段的备份兼容', () => {
+  it('待办/进行中/已完成/已取消任务的分类字段经导出再导入后完整保留', async () => {
+    const done = await createTask(
+      {
+        title: '已完成备份',
+        description: '第一行\n第二行',
+        note: '状态页备注',
+        status: 'done',
+        priority: 'urgent',
+        planDate: '2026-11-16',
+        dueDate: '2026-11-20',
+      },
+      source,
+    );
+    const doing = await createTask(
+      { title: '进行中备份', status: 'doing', priority: 'low', planDate: null },
+      source,
+    );
+    const todo = await createTask({ title: '待办备份', status: 'todo' }, source);
+    const cancelled = await createTask(
+      { title: '已取消备份', status: 'cancelled', priority: 'high' },
+      source,
+    );
+
+    const { envelope, text } = await exportBackup({ database: source });
+    expect(envelope.counts.tasks).toBe(4);
+    const result = await importBackupText(text, target);
+    expect(result.totalRecords).toBeGreaterThan(0);
+
+    const restored = new Map((await target.tasks.toArray()).map((task) => [task.id, task]));
+    expect(restored.get(done.id)).toMatchObject({
+      title: '已完成备份',
+      status: 'done',
+      priority: 'urgent',
+      description: '第一行\n第二行',
+      note: '状态页备注',
+      planDate: '2026-11-16',
+      dueDate: '2026-11-20',
+      completedAt: done.completedAt,
+    });
+    expect(done.completedAt).not.toBeNull();
+    expect(restored.get(doing.id)).toMatchObject({
+      status: 'doing',
+      priority: 'low',
+      completedAt: null,
+    });
+    expect(restored.get(todo.id)).toMatchObject({ status: 'todo', priority: 'medium' });
+    expect(restored.get(cancelled.id)).toMatchObject({ status: 'cancelled', priority: 'high' });
+  });
+});
+
+describe('V2.3 每日任务所属项目的备份兼容', () => {
+  it('导出再导入后，每日任务仍只保存长期任务 id 并可由新库的长期任务解析', async () => {
+    const aggregate = await createLongTask(
+      { title: '备份里的长期项目', startDate: '2026-11-02', spec: { kind: 'daily' } },
+      { today: '2026-11-02' },
+      source,
+    );
+    const longTaskId = aggregate.task.id;
+    const linked = await createTask(
+      { title: '关联项目的每日任务', longTaskId, planDate: '2026-11-16' },
+      source,
+    );
+    const unlinked = await createTask({ title: '没有项目的每日任务' }, source);
+
+    const { envelope, text } = await exportBackup({ database: source });
+    expect(envelope.data.tasks.find((task) => task.id === linked.id)?.longTaskId).toBe(longTaskId);
+
+    await importBackupText(text, target);
+    const restored = await target.tasks.get(linked.id);
+    expect(restored).toMatchObject({ title: '关联项目的每日任务', longTaskId });
+    expect(restored).not.toHaveProperty('longTaskTitle');
+    expect((await target.tasks.get(unlinked.id))?.longTaskId).toBeNull();
+    expect((await target.longTasks.get(longTaskId))?.title).toBe('备份里的长期项目');
+    expect(Object.keys(await target.longTasks.toArray())).toHaveLength(1);
+  });
+
+  it('V2.2 及更早的备份没有 longTaskId 字段时，导入后默认无所属项目', async () => {
+    const task = await createTask({ title: '旧备份里的任务' }, source);
+    const { envelope } = await exportBackup({ database: source });
+    const legacyEnvelope = JSON.parse(JSON.stringify(envelope)) as typeof envelope;
+    for (const record of legacyEnvelope.data.tasks as Array<Record<string, unknown>>) {
+      delete record.longTaskId;
+    }
+    legacyEnvelope.checksum = checksumOf(legacyEnvelope.data);
+
+    await importBackupText(JSON.stringify(legacyEnvelope), target);
+    expect(await target.tasks.get(task.id)).toMatchObject({
+      title: '旧备份里的任务',
+      longTaskId: null,
+    });
+  });
+});
+
+describe('V2.4 每日任务完成日期的备份兼容', () => {
+  it('新备份导出再导入后保留实际完成日期，且计划日期保持独立', async () => {
+    const done = await createTask(
+      {
+        title: '带完成日期的备份',
+        status: 'done',
+        completedAt: '2025-03-04',
+        planDate: '2025-03-10',
+      },
+      source,
+    );
+    const { envelope, text } = await exportBackup({ database: source });
+    expect(envelope.data.tasks.find((task) => task.id === done.id)?.completedAt).toBe('2025-03-04');
+    const result = await importBackupText(text, target);
+    expect(result.totalRecords).toBeGreaterThan(0);
+    expect(await target.tasks.get(done.id)).toMatchObject({
+      status: 'done',
+      completedAt: '2025-03-04',
+      planDate: '2025-03-10',
+    });
+  });
+
+  it('旧备份缺少 completedAt 字段时仍可导入，并归一化为 null', async () => {
+    const legacyDone = await createTask(
+      { title: '旧备份里已完成但未记录日期', status: 'done', completedAt: '2025-02-01' },
+      source,
+    );
+    const { envelope } = await exportBackup({ database: source });
+    const legacyEnvelope = JSON.parse(JSON.stringify(envelope)) as typeof envelope;
+    for (const record of legacyEnvelope.data.tasks as Array<Record<string, unknown>>) {
+      delete record.completedAt;
+    }
+    legacyEnvelope.checksum = checksumOf(legacyEnvelope.data);
+
+    await importBackupText(JSON.stringify(legacyEnvelope), target);
+    const restored = await target.tasks.get(legacyDone.id);
+    expect(restored).toMatchObject({
+      title: '旧备份里已完成但未记录日期',
+      status: 'done',
+      completedAt: null,
+    });
+    expect(await target.tasks.count()).toBe(1);
+  });
+});
+
+describe('V2.6 项目生命周期字段的备份兼容', () => {
+  it('导出并恢复时保留项目的 lifecycle 与 endedAt', async () => {
+    const project = await createLifecycleLongTask(
+      { title: '生命周期备份', lifecycle: 'ended', endedAt: '2026-03-05' },
+      { database: source, now: '2026-12-24T09:00:00.000Z', today: '2026-12-24' },
+    );
+    const { text } = await exportBackup({ database: source });
+    const result = await importBackupText(text, target);
+
+    expect(result.totalRecords).toBeGreaterThan(0);
+    await expect(target.longTasks.get(project.id)).resolves.toMatchObject({
+      title: '生命周期备份',
+      lifecycle: 'ended',
+      endedAt: '2026-03-05',
+    });
+  });
+
+  it('旧备份缺少这两个可选字段时仍可导入，不伪造日期并按旧记录映射', async () => {
+    const project = await createLifecycleLongTask(
+      { title: '旧备份项目' },
+      { database: source, now: '2026-12-24T09:00:00.000Z', today: '2026-12-24' },
+    );
+    const { envelope } = await exportBackup({ database: source });
+    const legacyEnvelope = JSON.parse(JSON.stringify(envelope)) as typeof envelope;
+    expect('longTasks' in legacyEnvelope.data).toBe(true);
+    if (!('longTasks' in legacyEnvelope.data)) throw new Error('当前导出的备份应为 v2 结构');
+    for (const record of legacyEnvelope.data.longTasks) {
+      delete record.lifecycle;
+      delete record.endedAt;
+    }
+    legacyEnvelope.checksum = checksumOf(legacyEnvelope.data);
+
+    const result = await importBackupText(JSON.stringify(legacyEnvelope), target);
+    expect(result.totalRecords).toBeGreaterThan(0);
+    const restored = await target.longTasks.get(project.id);
+    expect(restored?.title).toBe('旧备份项目');
+    expect(restored?.lifecycle).toBeUndefined();
+    expect(restored?.endedAt).toBeUndefined();
+    // 该夹具只有 created 事件，没有暂停/结束历史，按旧记录规则只读映射为推进中。
+    expect(resolveLongTaskLifecycle(restored!).status).toBe('active');
+    expect(resolveLongTaskLifecycle(restored!).endedAt).toBeNull();
   });
 });
